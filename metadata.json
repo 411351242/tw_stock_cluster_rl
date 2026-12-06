@@ -1,0 +1,6 @@
+{
+  "name": "TW-ClusterRL 台股分群強化學習研究報告",
+  "description": "整合台股上市櫃即時行情、股價行為聚落分群、分群專屬強化學習價格預測實驗室與 NLP 摘要引文系統的量化研究終端。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
