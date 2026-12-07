@@ -153,7 +153,7 @@ export const ReadOnlyClusteringDiagnostics: React.FC<{
           已鎖定分群參數、特徵權重與中間分離度檢驗（Elbow / Silhouette / 邊界餘裕）
         </h2>
         <p className="text-xs text-slate-400">
-          訓練期範圍：{diagnostics.trainDateRange} · 合格標的 {diagnostics.eligibleStockCount} 檔
+          訓練期範圍：{diagnostics.trainDateRange} · 合格個股 {diagnostics.eligibleStockCount} 檔
         </p>
       </section>
 
@@ -403,15 +403,15 @@ export const ReadOnlyClusteringDiagnostics: React.FC<{
           <div className="border border-slate-800/90 bg-[#111827] rounded-lg overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-800/80 flex items-center justify-between">
               <h3 className="text-sm font-semibold text-slate-100">
-                各聚落內聚度與分離品質明細（K = {cfg.k}）
+                各群組內聚度與分離品質明細（K = {cfg.k}）
               </h3>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-800 bg-[#0D131F] text-[11px] text-slate-400">
-                    <th className="py-2.5 px-4">聚落標籤</th>
-                    <th className="py-2.5 px-3 text-right">成分股數</th>
+                    <th className="py-2.5 px-4">群組標籤</th>
+                    <th className="py-2.5 px-3 text-right">群內個股數</th>
                     <th className="py-2.5 px-3 text-right">群內變異數</th>
                     <th className="py-2.5 px-3 text-right">平均 Silhouette</th>
                     <th className="py-2.5 px-3 text-right">最低 Silhouette</th>
@@ -473,7 +473,7 @@ export const ReadOnlyClusteringDiagnostics: React.FC<{
               }
               className="px-2.5 py-1.5 text-xs bg-[#090D16] border border-slate-700 rounded text-slate-200 focus:outline-none focus:border-sky-500"
             >
-              <option value="all">全部聚落 (K={cfg.k})</option>
+              <option value="all">全部群組 (K={cfg.k})</option>
               {diagnostics.perClusterQuality.map((c) => (
                 <option key={c.clusterId} value={c.clusterId}>
                   {c.modelName} ({c.memberCount} 檔)
@@ -1061,7 +1061,7 @@ export const ReadOnlySpectrumExplorer: React.FC<{
                 selectedClusterId === 'all' ? 'bg-slate-700 text-slate-50' : 'text-slate-400'
               }`}
             >
-              全聚落
+              全群組
             </button>
             {clusterButtons.map((c) => (
               <button
@@ -1088,7 +1088,7 @@ export const ReadOnlySpectrumExplorer: React.FC<{
                 ? `五年期訓練集行為分群光譜（${filtered5YStocks.length} 檔合格）`
                 : `全市場橫斷面分群散佈圖（${filteredSnapshotStocks.length.toLocaleString()} 檔）`}
             </h2>
-            <p className="text-xs text-slate-400 mt-0.5">點擊任一標的即可於右側檢視五年期三段式路徑與指標</p>
+            <p className="text-xs text-slate-400 mt-0.5">點擊任一個股即可於右側檢視五年期三段式路徑與指標</p>
           </div>
           <div ref={containerRef} className="relative w-full rounded-md overflow-hidden border border-slate-800">
             <canvas
@@ -1157,7 +1157,7 @@ export const ReadOnlySpectrumExplorer: React.FC<{
               </div>
               {spectrumMode === 'train_5y' && (
                 <div className="text-right font-mono-tabular">
-                  <div className="text-xs text-slate-400">測試勝差 vs Gamma</div>
+                  <div className="text-xs text-slate-400">測試超額 Δ vs. 未分群對照</div>
                   <div className={`text-lg font-semibold ${selected5YStock.outperformanceTestPct >= 0 ? 'text-sky-400' : 'text-amber-400'}`}>
                     {selected5YStock.outperformanceTestPct >= 0 ? '+' : ''}
                     {selected5YStock.outperformanceTestPct.toFixed(2)}%
@@ -1298,7 +1298,7 @@ export const ReadOnlyRLConvergence: React.FC<{
             04. 統一強化學習架構與無洩漏切分（唯讀）
           </h2>
           <p className="text-[11px] text-slate-400 mt-0.5">
-            1～{cfg.clustering.k} 號模型與對照組 Gamma 皆鎖定同一架構與超參數
+            群組 1～{cfg.clustering.k} 模型與未分群之對照模型皆鎖定同一架構與超參數
           </p>
         </div>
 
@@ -1347,7 +1347,7 @@ export const ReadOnlyRLConvergence: React.FC<{
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800/80">
           <div>
             <h3 className="text-sm font-semibold text-slate-100">
-              逐輪收斂曲線（{archMeta.shortName}）：{activeCluster?.modelName} vs. Gamma
+              逐輪收斂曲線（{archMeta.shortName}）：{activeCluster?.modelName} vs. 未分群之對照模型
             </h3>
             <p className="text-xs text-slate-400 mt-0.5 font-mono-tabular">
               訓練期 {experiment.splitBoundaries.trainStart} ~ {experiment.splitBoundaries.trainEnd} · {experiment.eligibleStockCount} 檔合格
@@ -1408,7 +1408,7 @@ export const ReadOnlyRLConvergence: React.FC<{
           <div className="lg:col-span-6 bg-[#0D131F] border border-slate-800 rounded-md p-3 flex flex-col justify-between space-y-2">
             <div className="flex items-center justify-between text-xs">
               <span className="font-medium text-slate-200">
-                {activeCluster?.modelName} 成分股（{activeCluster?.memberCount ?? 0} 檔）
+                {activeCluster?.modelName} 群內個股（{activeCluster?.memberCount ?? 0} 檔）
               </span>
               <span className="font-mono-tabular text-[11px] text-slate-400">
                 年化波動 {activeCluster?.centroid.annualVolPct.toFixed(1)}%
@@ -1578,7 +1578,7 @@ export const ReadOnlyDecisionAttribution: React.FC<{
           <div>
             <p className="text-xs font-medium text-sky-400">05. 模型決策依據與可解釋性</p>
             <h2 className="text-lg font-semibold text-slate-50 mt-0.5">
-              8 維狀態特徵權重熱力圖、分群 vs. Gamma 差異與個股逐日推演
+              8 維狀態特徵權重熱力圖、分群獨立訓練模型 vs. 未分群之對照模型差異與個股逐日推演
             </h2>
             <p className="text-xs text-slate-400 mt-0.5 font-mono-tabular">
               統一架構：{activeArch.fullName}
@@ -1601,7 +1601,7 @@ export const ReadOnlyDecisionAttribution: React.FC<{
                 matrixMode === 'delta' ? 'bg-amber-500 text-slate-950' : 'text-slate-400'
               }`}
             >
-              差異矩陣 (分群 − Gamma)
+              差異矩陣 (分群 − 未分群對照)
             </button>
           </div>
         </div>
@@ -1635,8 +1635,8 @@ export const ReadOnlyDecisionAttribution: React.FC<{
           <div className="px-5 py-3.5 border-b border-slate-800/80 flex justify-between items-center">
             <h3 className="text-sm font-semibold text-slate-100">
               {matrixMode === 'side_by_side'
-                ? `${clusterSnap.modelName} 動作權重矩陣 vs. Gamma`
-                : `決策權重差異矩陣：${clusterSnap.modelName} − Gamma`}
+                ? `${clusterSnap.modelName} 動作權重矩陣 vs. 未分群之對照模型`
+                : `決策權重差異矩陣：${clusterSnap.modelName} − 未分群之對照模型`}
             </h3>
           </div>
           <div className="overflow-x-auto">
@@ -1649,9 +1649,9 @@ export const ReadOnlyDecisionAttribution: React.FC<{
                       <th className="py-2.5 px-2 text-right text-sky-400">分群: 減碼</th>
                       <th className="py-2.5 px-2 text-right text-sky-400">分群: 觀望</th>
                       <th className="py-2.5 px-2 text-right text-sky-400">分群: 多頭</th>
-                      <th className="py-2.5 px-2 text-right text-amber-400 border-l border-slate-800">Gamma: 減碼</th>
-                      <th className="py-2.5 px-2 text-right text-amber-400">Gamma: 觀望</th>
-                      <th className="py-2.5 px-3 text-right text-amber-400">Gamma: 多頭</th>
+                      <th className="py-2.5 px-2 text-right text-amber-400 border-l border-slate-800">未分群: 減碼</th>
+                      <th className="py-2.5 px-2 text-right text-amber-400">未分群: 觀望</th>
+                      <th className="py-2.5 px-3 text-right text-amber-400">未分群: 多頭</th>
                     </>
                   ) : (
                     <>
@@ -1747,8 +1747,8 @@ export const ReadOnlyDecisionAttribution: React.FC<{
             <h3 className="text-base font-semibold text-slate-100">個股樣本外逐日決策追蹤表</h3>
             <p className="text-xs text-slate-400 mt-0.5 font-mono-tabular">
               {traceData
-                ? `${traceData.code} ${traceData.name} · 區間 ${traceData.splitDateRange} · ${traceData.modelName} ${traceData.clusterCumRetPct >= 0 ? '+' : ''}${traceData.clusterCumRetPct.toFixed(2)}% vs. Gamma ${traceData.gammaCumRetPct >= 0 ? '+' : ''}${traceData.gammaCumRetPct.toFixed(2)}%`
-                : '選擇群內成分股展開逐日決策紀錄'}
+                ? `${traceData.code} ${traceData.name} · 區間 ${traceData.splitDateRange} · ${traceData.modelName} ${traceData.clusterCumRetPct >= 0 ? '+' : ''}${traceData.clusterCumRetPct.toFixed(2)}% vs. 未分群之對照模型 ${traceData.gammaCumRetPct >= 0 ? '+' : ''}${traceData.gammaCumRetPct.toFixed(2)}%`
+                : '選擇群內個股展開逐日決策紀錄'}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
@@ -1798,9 +1798,9 @@ export const ReadOnlyDecisionAttribution: React.FC<{
                     <th className="py-2.5 px-3">交易日</th>
                     <th className="py-2.5 px-2 text-right">收盤 / 次日%</th>
                     <th className="py-2.5 px-2 text-center">{traceData.modelName}</th>
-                    <th className="py-2.5 px-2 text-center">Gamma</th>
+                    <th className="py-2.5 px-2 text-center">未分群對照</th>
                     <th className="py-2.5 px-2 text-right">當日淨損益</th>
-                    <th className="py-2.5 px-3 text-right">淨值 (C/G)</th>
+                    <th className="py-2.5 px-3 text-right">淨值 (分群/未分群)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60 text-xs font-mono-tabular">
@@ -1846,7 +1846,7 @@ export const ReadOnlyDecisionAttribution: React.FC<{
                         <span>
                           <span className="text-sky-400 font-semibold">{selectedDay.clusterScores[idx].toFixed(3)}</span>
                           <span className="text-slate-500 mx-1.5">/</span>
-                          <span className="text-amber-400">Gamma {selectedDay.gammaScores[idx].toFixed(3)}</span>
+                          <span className="text-amber-400">未分群對照 {selectedDay.gammaScores[idx].toFixed(3)}</span>
                         </span>
                       </div>
                     ))}
@@ -1882,7 +1882,7 @@ export const ReadOnlyDecisionAttribution: React.FC<{
 };
 
 /* ============================================================================
- * 06. Read-Only Cross-Factor Matrix
+ * 07. Read-Only Cross-Factor Matrix
  * ========================================================================== */
 const ARCH_ORDER: RLArchitectureId[] = [
   'TD_Q_LEARNING',
@@ -1940,7 +1940,7 @@ export const ReadOnlyCrossFactorMatrix: React.FC<{
   const getCellMetricValue = (cell: CrossFactorMatrixResult['cells'][number]) => {
     switch (metric) {
       case 'sharpe':
-        return { display: cell.clusterTestSharpe.toFixed(2), sub: `Gamma ${cell.gammaTestSharpe.toFixed(2)}`, positiveIsGood: cell.clusterTestSharpe >= 0 };
+        return { display: cell.clusterTestSharpe.toFixed(2), sub: `未分群對照 ${cell.gammaTestSharpe.toFixed(2)}`, positiveIsGood: cell.clusterTestSharpe >= 0 };
       case 'alpha_sharpe':
         return { display: `${cell.sharpeAlpha >= 0 ? '+' : ''}${cell.sharpeAlpha.toFixed(2)}`, sub: `${cell.clusterTestSharpe.toFixed(2)} vs ${cell.gammaTestSharpe.toFixed(2)}`, positiveIsGood: cell.sharpeAlpha >= 0 };
       case 'test_return':
@@ -1948,9 +1948,9 @@ export const ReadOnlyCrossFactorMatrix: React.FC<{
       case 'reserve_return':
         return { display: `${cell.clusterReserveReturnPct >= 0 ? '+' : ''}${cell.clusterReserveReturnPct.toFixed(1)}%`, sub: `Δ ${cell.reserveAlphaPct >= 0 ? '+' : ''}${cell.reserveAlphaPct.toFixed(1)}%`, positiveIsGood: cell.clusterReserveReturnPct >= 0 };
       case 'dir_acc':
-        return { display: `${cell.clusterTestDirAcc.toFixed(1)}%`, sub: `Gamma ${cell.gammaTestDirAcc.toFixed(1)}%`, positiveIsGood: cell.clusterTestDirAcc >= cell.gammaTestDirAcc };
+        return { display: `${cell.clusterTestDirAcc.toFixed(1)}%`, sub: `未分群對照 ${cell.gammaTestDirAcc.toFixed(1)}%`, positiveIsGood: cell.clusterTestDirAcc >= cell.gammaTestDirAcc };
       case 'rmse':
-        return { display: `${cell.clusterTestRmse.toFixed(3)}%`, sub: `Gamma ${cell.gammaTestRmse.toFixed(3)}%`, positiveIsGood: cell.clusterTestRmse <= cell.gammaTestRmse };
+        return { display: `${cell.clusterTestRmse.toFixed(3)}%`, sub: `未分群對照 ${cell.gammaTestRmse.toFixed(3)}%`, positiveIsGood: cell.clusterTestRmse <= cell.gammaTestRmse };
     }
   };
 
@@ -1986,7 +1986,7 @@ export const ReadOnlyCrossFactorMatrix: React.FC<{
       <section className="border border-slate-800/90 bg-[#111827] rounded-lg overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-800/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
-            <h3 className="text-base font-semibold text-slate-100">K={k} 群集 × 4 種統一 RL 架構交互熱力矩陣</h3>
+            <h3 className="text-base font-semibold text-slate-100">K={k} 群組 × 4 種統一 RL 架構交互熱力矩陣</h3>
             <p className="text-xs text-slate-400 mt-0.5 font-mono-tabular">
               訓練 {matrix.splitBoundaries.trainStart}~{matrix.splitBoundaries.trainEnd} · 測試 {matrix.splitBoundaries.testStart}~{matrix.splitBoundaries.testEnd} · 每架構 {matrix.passesPerArch} 輪
             </p>
@@ -1994,7 +1994,7 @@ export const ReadOnlyCrossFactorMatrix: React.FC<{
           <div className="flex flex-wrap items-center gap-1 p-1 bg-[#090D16] border border-slate-800 rounded-md">
             {(
               [
-                { id: 'alpha_sharpe', label: '超額夏普 Alpha' },
+                { id: 'alpha_sharpe', label: '分群超額效益 ΔSharpe' },
                 { id: 'sharpe', label: '測試集夏普' },
                 { id: 'test_return', label: '測試集報酬' },
                 { id: 'reserve_return', label: '保留集報酬' },
@@ -2019,7 +2019,7 @@ export const ReadOnlyCrossFactorMatrix: React.FC<{
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-800 bg-[#0D131F] text-xs text-slate-300">
-                <th className="py-3 px-4">聚落分群模型</th>
+                <th className="py-3 px-4">分群獨立訓練模型</th>
                 {ARCH_ORDER.map((archId) => (
                   <th key={archId} className="py-3 px-3 text-right whitespace-nowrap">
                     {RL_ARCHITECTURES[archId].shortName}
@@ -2065,15 +2065,15 @@ export const ReadOnlyCrossFactorMatrix: React.FC<{
 
       <section className="border border-slate-800/90 bg-[#111827] rounded-lg overflow-hidden">
         <div className="px-5 py-3.5 border-b border-slate-800/80">
-          <h3 className="text-sm font-semibold text-slate-100">各聚落最適強化學習架構配對結論</h3>
+          <h3 className="text-sm font-semibold text-slate-100">各群組最適強化學習架構配對結論</h3>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-800 bg-[#0D131F] text-[11px] text-slate-400">
-                <th className="py-2.5 px-4">聚落</th>
+                <th className="py-2.5 px-4">群組</th>
                 <th className="py-2.5 px-3">最適 RL 架構</th>
-                <th className="py-2.5 px-3 text-right">最高夏普 (Gamma)</th>
+                <th className="py-2.5 px-3 text-right">最高夏普 (分群 / 未分群)</th>
                 <th className="py-2.5 px-4 text-right">專論</th>
               </tr>
             </thead>
@@ -2114,7 +2114,7 @@ export const ReadOnlyCrossFactorMatrix: React.FC<{
 };
 
 /* ============================================================================
- * 08. Read-Only NLP Monographs & Citations
+ * 09. Read-Only NLP Monographs & Citations
  * ========================================================================== */
 function buildReadOnlyMonograph(c: ClusterTrainResult, exp: RealExperimentResult) {
   const arch = RL_ARCHITECTURES[exp.config.rlArchitecture];
@@ -2127,8 +2127,8 @@ function buildReadOnlyMonograph(c: ClusterTrainResult, exp: RealExperimentResult
   const sharpeDiff = c.testMetrics.sharpeRatio - c.gammaOnClusterTest.sharpeRatio;
   const retDiff = c.testMetrics.cumulativeReturnPct - c.gammaOnClusterTest.cumulativeReturnPct;
 
-  const chapterOne = `本聚落於訓練集（${exp.splitBoundaries.trainStart} ~ ${exp.splitBoundaries.trainEnd}）透過「${algoMeta.label}」萃取，納入 ${c.memberCount} 檔標的，主要產業為${sectors.length ? sectors.join('、') : '跨產業混合'}。年化波動度 ${c.centroid.annualVolPct.toFixed(1)}%、動能 ${c.centroid.momentum60dPct >= 0 ? '+' : ''}${c.centroid.momentum60dPct.toFixed(1)}%、最大回撤 ${c.centroid.maxDrawdownPct.toFixed(1)}%。`;
-  const chapterTwo = `在「${arch.fullName}」控制架構下，${c.modelName} 測試集夏普為 ${c.testMetrics.sharpeRatio.toFixed(2)}（Gamma ${c.gammaOnClusterTest.sharpeRatio.toFixed(2)}，差值 ${sharpeDiff >= 0 ? '+' : ''}${sharpeDiff.toFixed(2)}），累積報酬差值 ${retDiff >= 0 ? '+' : ''}${retDiff.toFixed(2)}%。`;
+  const chapterOne = `本群組於訓練集（${exp.splitBoundaries.trainStart} ~ ${exp.splitBoundaries.trainEnd}）透過「${algoMeta.label}」萃取，納入 ${c.memberCount} 檔個股，主要產業為${sectors.length ? sectors.join('、') : '跨產業混合'}。年化波動度 ${c.centroid.annualVolPct.toFixed(1)}%、動能 ${c.centroid.momentum60dPct >= 0 ? '+' : ''}${c.centroid.momentum60dPct.toFixed(1)}%、最大回撤 ${c.centroid.maxDrawdownPct.toFixed(1)}%。`;
+  const chapterTwo = `在「${arch.fullName}」控制架構下，${c.modelName} 測試集夏普為 ${c.testMetrics.sharpeRatio.toFixed(2)}（未分群之對照模型 ${c.gammaOnClusterTest.sharpeRatio.toFixed(2)}，差值 ${sharpeDiff >= 0 ? '+' : ''}${sharpeDiff.toFixed(2)}），累積報酬差值 ${retDiff >= 0 ? '+' : ''}${retDiff.toFixed(2)}%。`;
 
   return {
     chapterOne,
@@ -2138,8 +2138,8 @@ function buildReadOnlyMonograph(c: ClusterTrainResult, exp: RealExperimentResult
     boundaryCount: clusterQual?.boundaryStockCount ?? 0,
     riskNote:
       c.centroid.annualVolPct > 35
-        ? `高波動聚落警訊：年化波動達 ${c.centroid.annualVolPct.toFixed(1)}%，流動性衝擊時換手摩擦風險較高。`
-        : `結構偏移警訊：中低波動聚落需留意產業輪動與利率環境變化對樣本外轉移機率的影響。`,
+        ? `高波動群組警訊：年化波動達 ${c.centroid.annualVolPct.toFixed(1)}%，流動性衝擊時換手摩擦風險較高。`
+        : `結構偏移警訊：中低波動群組需留意產業輪動與利率環境變化對樣本外轉移機率的影響。`,
   };
 }
 
@@ -2176,8 +2176,8 @@ export const ReadOnlyNLPCitations: React.FC<{
       <section className="border border-slate-800/90 bg-[#111827] rounded-lg p-6 space-y-4">
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 pb-4 border-b border-slate-800/80">
           <div>
-            <h2 className="text-base font-semibold text-slate-100">08. 分群深度歸納與研究專論（唯讀快照）</h2>
-            <p className="text-xs text-slate-400 mt-0.5">彙整各聚落量化統計特徵、預先生成之實證摘要與學術引文</p>
+            <h2 className="text-base font-semibold text-slate-100">09. 群組深度歸納與研究專論（唯讀快照）</h2>
+            <p className="text-xs text-slate-400 mt-0.5">彙整各群組量化統計特徵、預先生成之實證摘要與學術引文</p>
           </div>
           <button
             type="button"
@@ -2185,7 +2185,7 @@ export const ReadOnlyNLPCitations: React.FC<{
             className="px-3.5 py-2 text-xs font-medium bg-[#090D16] text-slate-300 border border-slate-700 rounded-md hover:border-slate-500 inline-flex items-center gap-1.5 self-start cursor-pointer"
           >
             <Layers className="w-3.5 h-3.5" />
-            {expandAll ? '切換單一聚落視圖' : `展開全部 1～${experiment.clusters.length} 群專論`}
+            {expandAll ? '切換單一群組視圖' : `展開全部群組 1～${experiment.clusters.length} 專論`}
           </button>
         </div>
 
@@ -2233,7 +2233,7 @@ export const ReadOnlyNLPCitations: React.FC<{
               <div className="p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
                 <div className="lg:col-span-7 space-y-5">
                   <div className="space-y-1.5">
-                    <h4 className="text-xs font-semibold text-sky-400">I. 聚落股價行為與邊界稽核</h4>
+                    <h4 className="text-xs font-semibold text-sky-400">I. 群組股價行為與邊界稽核</h4>
                     <p className="text-sm text-slate-300 leading-relaxed">{synth.chapterOne}</p>
                   </div>
                   <div className="space-y-1.5 pt-3 border-t border-slate-800/70">
@@ -2257,20 +2257,20 @@ export const ReadOnlyNLPCitations: React.FC<{
                   </div>
                 </div>
                 <div className="lg:col-span-5 bg-[#0D131F] border border-slate-800 rounded-md p-5 space-y-3 text-xs">
-                  <div className="font-medium text-slate-200 pb-2 border-b border-slate-800/70">聚落實證帳本</div>
+                  <div className="font-medium text-slate-200 pb-2 border-b border-slate-800/70">群組實證帳本</div>
                   <dl className="divide-y divide-slate-800/70">
                     <div className="py-2 flex justify-between gap-4">
                       <dt className="text-slate-400">主要產業</dt>
                       <dd className="text-slate-200 text-right">{synth.sectors.join('、') || '--'}</dd>
                     </div>
                     <div className="py-2 flex justify-between gap-4">
-                      <dt className="text-slate-400">代表標的</dt>
+                      <dt className="text-slate-400">群內代表個股</dt>
                       <dd className="text-slate-200 font-mono-tabular text-right">
                         {cluster.representativeStocks.map((s) => `${s.code} ${s.name}`).join(' · ')}
                       </dd>
                     </div>
                     <div className="py-2 flex justify-between gap-4">
-                      <dt className="text-slate-400">測試夏普 (模型 vs Gamma)</dt>
+                      <dt className="text-slate-400">測試夏普 (分群 vs 未分群)</dt>
                       <dd className="font-mono-tabular">
                         <span className="text-sky-400 font-semibold">{cluster.testMetrics.sharpeRatio.toFixed(2)}</span>
                         <span className="text-slate-500 mx-1">/</span>
@@ -2278,7 +2278,7 @@ export const ReadOnlyNLPCitations: React.FC<{
                       </dd>
                     </div>
                     <div className="py-2 flex justify-between gap-4">
-                      <dt className="text-slate-400">保留集夏普 (vs Gamma)</dt>
+                      <dt className="text-slate-400">保留集夏普 (分群 vs 未分群)</dt>
                       <dd className="font-mono-tabular">
                         <span className="text-violet-400 font-semibold">{cluster.reserveMetrics.sharpeRatio.toFixed(2)}</span>
                         <span className="text-slate-500 mx-1">/</span>
@@ -2335,7 +2335,7 @@ export const ReadOnlyNLPCitations: React.FC<{
 };
 
 /* ============================================================================
- * 09. Read-Only Raw / Processed Data Inspector
+ * 01. Read-Only Raw / Processed Data Inspector
  * ========================================================================== */
 const PAGE_SIZE = 25;
 
@@ -2443,7 +2443,7 @@ export const ReadOnlyDataPipeline: React.FC<{
     <div className="space-y-6">
       <section className="border border-slate-800/90 bg-[#111827] rounded-lg p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <h2 className="text-base font-semibold text-slate-100">09. 原始資料（Raw）與處理後因果特徵（Processed）</h2>
+          <h2 className="text-base font-semibold text-slate-100">01. 原始資料（Raw）與處理後因果特徵（Processed）</h2>
           <p className="text-xs text-slate-400 mt-0.5">
             已匯出 {availableSeriesCodes.length} 檔五年期序列與 {universe.meta.totalCount.toLocaleString()} 檔市場快照（純靜態檢視）
           </p>
@@ -2576,11 +2576,11 @@ export const ReadOnlyDataPipeline: React.FC<{
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-800 bg-[#0D131F] text-[11px] text-slate-400">
-                  <th className="py-2.5 px-4">標的</th>
+                  <th className="py-2.5 px-4">個股</th>
                   <th className="py-2.5 px-3">市場 / 產業</th>
                   <th className="py-2.5 px-3 text-right">收盤價</th>
                   <th className="py-2.5 px-3 text-right">漲跌幅</th>
-                  <th className="py-2.5 px-4 text-right">分群聚落</th>
+                  <th className="py-2.5 px-4 text-right">歸屬群組</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60 text-xs">

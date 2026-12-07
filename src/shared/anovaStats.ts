@@ -460,8 +460,8 @@ export function computeAnovaMetricTable(params: {
 
     rawClusterTests.push({
       clusterId: cid,
-      modelName: cMeta?.modelName ?? `${cid + 1}號模型`,
-      clusterLabel: cMeta?.clusterLabel ?? `聚落 ${cid + 1}`,
+      modelName: `群組 ${cid + 1} 模型`,
+      clusterLabel: cMeta?.clusterLabel ?? `群組 ${cid + 1}`,
       color: cMeta?.color ?? '#38BDF8',
       n,
       clusterMean: Number(cMean.toFixed(4)),
@@ -532,7 +532,7 @@ export function computeAnovaMetricTable(params: {
 
   termSlices.push({
     termId: 'factorB',
-    label: '因子 B（分群策略：分群 vs. Gamma）',
+    label: '因子 B（有無分群策略：分群獨立訓練模型 vs. 未分群之對照模型）',
     factorTag: '主效應 B',
     start: cursor,
     width: J_B - 1,
@@ -542,7 +542,7 @@ export function computeAnovaMetricTable(params: {
   if (isThreeWay) {
     termSlices.push({
       termId: 'factorC',
-      label: '因子 C（RL 演算法架構）',
+      label: '因子 C（強化學習架構）',
       factorTag: '主效應 C',
       start: cursor,
       width: J_C - 1,
@@ -553,7 +553,7 @@ export function computeAnovaMetricTable(params: {
   if (J_K > 1) {
     termSlices.push({
       termId: 'cluster',
-      label: '聚落分層（Cluster 1～K）',
+      label: '群組分層（群組 1～K）',
       factorTag: '主效應 K',
       start: cursor,
       width: J_K - 1,
@@ -565,7 +565,7 @@ export function computeAnovaMetricTable(params: {
     const wBC = (J_B - 1) * (J_C - 1);
     termSlices.push({
       termId: 'bxC',
-      label: '交互作用 B × C（分群策略 × RL 架構）',
+      label: '交互作用 B × C（有無分群策略 × 強化學習架構）',
       factorTag: '二階交互',
       start: cursor,
       width: wBC,
@@ -577,7 +577,7 @@ export function computeAnovaMetricTable(params: {
     const wBK = (J_B - 1) * (J_K - 1);
     termSlices.push({
       termId: 'bxCluster',
-      label: '交互作用 B × 聚落（H₁ 群集異質性）',
+      label: '交互作用 B × 群組（H₁ 群組異質性）',
       factorTag: '二階交互',
       start: cursor,
       width: wBK,
@@ -589,7 +589,7 @@ export function computeAnovaMetricTable(params: {
     const wCK = (J_C - 1) * (J_K - 1);
     termSlices.push({
       termId: 'cxCluster',
-      label: '交互作用 C × 聚落（架構適配差異）',
+      label: '交互作用 C × 群組（架構適配差異）',
       factorTag: '二階交互',
       start: cursor,
       width: wCK,
@@ -599,7 +599,7 @@ export function computeAnovaMetricTable(params: {
     const wBCK = (J_B - 1) * (J_C - 1) * (J_K - 1);
     termSlices.push({
       termId: 'bxCxCluster',
-      label: '三階交互 B × C × 聚落（完整三因子）',
+      label: '三階交互 B × C × 群組（完整三因子）',
       factorTag: '三階交互',
       start: cursor,
       width: wBCK,
@@ -842,7 +842,7 @@ export function formatAnovaReportMarkdown(
   const metricOrder: AnovaMetricKey[] = ['sharpe', 'returnPct', 'dirAcc', 'rmsePct'];
 
   lines.push(
-    `## 五、個股層級 Type-III 變異數分析（${isThreeWay ? '因子 B × 因子 C × 聚落 三因子' : '現行架構 因子 B × 聚落 雙因子'}）與 α = 0.01 / 0.05 / 0.10 顯著性檢定`
+    `## 五、個股層級 Type-III 變異數分析（${isThreeWay ? '因子 B × 因子 C × 群組 三因子' : '現行架構 因子 B × 群組 雙因子'}）與 α = 0.01 / 0.05 / 0.10 顯著性檢定`
   );
   lines.push(``);
 
@@ -851,10 +851,10 @@ export function formatAnovaReportMarkdown(
     if (!tbl || tbl.totalObservations === 0) continue;
 
     lines.push(
-      `### 應變數：${tbl.metricLabel}（總觀測 N=${tbl.totalObservations}，獨立個股=${tbl.uniqueStocks}，有效聚落=${tbl.activeClusterCount}）`
+      `### 應變數：${tbl.metricLabel}（總觀測 N=${tbl.totalObservations}，獨立個股=${tbl.uniqueStocks}，有效群組=${tbl.activeClusterCount}）`
     );
     lines.push(
-      `- 全市場配對 H₁ 平均差（分群 − Gamma）：${tbl.overallPairedDiff >= 0 ? '+' : ''}${tbl.overallPairedDiff.toFixed(4)}${tbl.unitLabel} · t=${tbl.overallPairedT.toFixed(2)} · p=${formatPValue(tbl.overallPairedP)} (${tbl.overallPairedSig.starLabel}) · Cohen d_z=${tbl.overallCohensDz.toFixed(3)}`
+      `- 全市場配對 H₁ 平均差（分群獨立訓練模型 − 未分群之對照模型）：${tbl.overallPairedDiff >= 0 ? '+' : ''}${tbl.overallPairedDiff.toFixed(4)}${tbl.unitLabel} · t=${tbl.overallPairedT.toFixed(2)} · p=${formatPValue(tbl.overallPairedP)} (${tbl.overallPairedSig.starLabel}) · Cohen d_z=${tbl.overallCohensDz.toFixed(3)}`
     );
     lines.push(``);
     lines.push(`| 變異來源 | Type-III SS | df | MS | F 值 | p 值 | 偏 η² | α=0.01 | α=0.05 | α=0.10 |`);
@@ -873,9 +873,9 @@ export function formatAnovaReportMarkdown(
     lines.push(``);
 
     if (tbl.clusterPairedTests.length > 0) {
-      lines.push(`#### 逐聚落 H₁ 個股配對檢定（Holm-Bonferroni 多重校正）`);
+      lines.push(`#### 逐群組 H₁ 個股配對檢定（Holm-Bonferroni 多重校正）`);
       lines.push(
-        `| 聚落 | 股數 n | 分群均值 | Gamma 均值 | 配對差 Δ | t 值 | 原始 p | Holm p_adj | d_z | 校正後門檻 |`
+        `| 群組 | 個股數 n | 分群獨立訓練均值 | 未分群對照均值 | 配對差 Δ | t 值 | 原始 p | Holm p_adj | d_z | 校正後門檻 |`
       );
       lines.push(`| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |`);
       for (const c of tbl.clusterPairedTests) {

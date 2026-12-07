@@ -110,7 +110,7 @@ async function generateOfflineNlpSummary(
   const h1Reserve = evaluateH1Verdict(cluster.reserveMetrics, cluster.gammaOnClusterReserve);
   const bestFitRow = crossMatrix?.bestFitByCluster.find((b) => b.clusterId === cluster.clusterId);
   const crossInfoLine = bestFitRow
-    ? `因子 C（交叉檢定）最適配架構：「${bestFitRow.bestArchName}」（測試夏普 ${bestFitRow.bestTestSharpe} vs Gamma ${bestFitRow.gammaBestSharpe}，Δ=${bestFitRow.bestSharpeAlpha >= 0 ? '+' : ''}${bestFitRow.bestSharpeAlpha}）。`
+    ? `因子 C（交叉檢定）最適配架構：「${bestFitRow.bestArchName}」（測試夏普 ${bestFitRow.bestTestSharpe} vs 未分群之對照模型 ${bestFitRow.gammaBestSharpe}，Δ=${bestFitRow.bestSharpeAlpha >= 0 ? '+' : ''}${bestFitRow.bestSharpeAlpha}）。`
     : '';
 
   const safeMovers = cluster.representativeStocks
@@ -118,19 +118,19 @@ async function generateOfflineNlpSummary(
     .map((s) => `${s.code} ${s.name}`)
     .join('、');
 
-  const prompt = `請針對台股「因子 A（分群方法）× 因子 B（先分群 vs. 全域 Gamma，H₁ 檢定）× 因子 C（RL 架構）」之實測結果，產出精煉的繁體中文假說檢定歸納與引文：
+  const prompt = `請針對台股「因子 A（分群方法）× 因子 B（有無分群策略：分群獨立訓練模型 vs. 未分群之對照模型，H₁ 檢定）× 因子 C（強化學習架構）」之實測結果，產出精煉的繁體中文假說檢定歸納與引文：
 
-聚落標的：${cluster.modelName} · ${cluster.label}（${cluster.memberCount} 檔，代表：${safeMovers}）
-因子 A（分群方法）：${algoMeta.label}（K=${experiment.config.clustering.k}，距離 ${experiment.config.clustering.distanceMetric}，標準化 ${experiment.config.clustering.standardization}，動能視窗 ${experiment.config.clustering.momentumWindowDays}日），全市場 Silhouette=${experiment.clusteringDiagnostics.avgSilhouette}，本群 Silhouette=${cluster.centroid.avgSilhouette}
-因子 C（RL 架構，1～${experiment.config.clustering.k} 號與 Gamma 相同）：${archMeta.fullName}（${archMeta.citationRef}）
+研究群組與個股：${cluster.modelName} · ${cluster.label}（${cluster.memberCount} 檔個股，代表：${safeMovers}）
+因子 A（分群方法）：${algoMeta.label}（K=${experiment.config.clustering.k}，距離 ${experiment.config.clustering.distanceMetric}，標準化 ${experiment.config.clustering.standardization}，動能視窗 ${experiment.config.clustering.momentumWindowDays}日），全市場 Silhouette=${experiment.clusteringDiagnostics.avgSilhouette}，本群組 Silhouette=${cluster.centroid.avgSilhouette}
+因子 C（強化學習架構，群組 1～${experiment.config.clustering.k} 模型與未分群之對照模型相同）：${archMeta.fullName}（${archMeta.citationRef}）
 訓練集（${experiment.config.trainPct}%）：${experiment.splitBoundaries.trainStart}~${experiment.splitBoundaries.trainEnd}，特徵均值：波動 ${cluster.centroid.annualVolPct}%、動能 ${cluster.centroid.momentum60dPct}%、回撤 ${cluster.centroid.maxDrawdownPct}%、R²=${cluster.centroid.trendR2}
-因子 B 測試集檢定（${experiment.splitBoundaries.testStart}~${experiment.splitBoundaries.testEnd}）：${h1Test.label}｜${cluster.modelName}（夏普 ${cluster.testMetrics.sharpeRatio}、報酬 ${cluster.testMetrics.cumulativeReturnPct}%、準確率 ${cluster.testMetrics.directionalAccuracy}%、RMSE ${cluster.testMetrics.rmsePct}%）vs Gamma（夏普 ${cluster.gammaOnClusterTest.sharpeRatio}、報酬 ${cluster.gammaOnClusterTest.cumulativeReturnPct}%、準確率 ${cluster.gammaOnClusterTest.directionalAccuracy}%、RMSE ${cluster.gammaOnClusterTest.rmsePct}%）
-因子 B 保留集檢定（${experiment.splitBoundaries.reserveStart}~${experiment.splitBoundaries.reserveEnd}）：${h1Reserve.label}｜${cluster.modelName}（夏普 ${cluster.reserveMetrics.sharpeRatio}、報酬 ${cluster.reserveMetrics.cumulativeReturnPct}%）vs Gamma（夏普 ${cluster.gammaOnClusterReserve.sharpeRatio}、報酬 ${cluster.gammaOnClusterReserve.cumulativeReturnPct}%）
+因子 B 測試集檢定（${experiment.splitBoundaries.testStart}~${experiment.splitBoundaries.testEnd}）：${h1Test.label}｜${cluster.modelName}（夏普 ${cluster.testMetrics.sharpeRatio}、報酬 ${cluster.testMetrics.cumulativeReturnPct}%、準確率 ${cluster.testMetrics.directionalAccuracy}%、RMSE ${cluster.testMetrics.rmsePct}%）vs 未分群之對照模型（夏普 ${cluster.gammaOnClusterTest.sharpeRatio}、報酬 ${cluster.gammaOnClusterTest.cumulativeReturnPct}%、準確率 ${cluster.gammaOnClusterTest.directionalAccuracy}%、RMSE ${cluster.gammaOnClusterTest.rmsePct}%）
+因子 B 保留集檢定（${experiment.splitBoundaries.reserveStart}~${experiment.splitBoundaries.reserveEnd}）：${h1Reserve.label}｜${cluster.modelName}（夏普 ${cluster.reserveMetrics.sharpeRatio}、報酬 ${cluster.reserveMetrics.cumulativeReturnPct}%）vs 未分群之對照模型（夏普 ${cluster.gammaOnClusterReserve.sharpeRatio}、報酬 ${cluster.gammaOnClusterReserve.cumulativeReturnPct}%）
 ${crossInfoLine}
 基準日 ${tradeDate}
 
-請回覆 JSON（嚴禁誇大或掩飾負向差值）：
-1. executiveSummary: 約 100~140 字，以 H₁ 假說檢定判決為主軸，直接說明在鎖定因子 A（${algoMeta.label}, K=${experiment.config.clustering.k}）與因子 C（${archMeta.shortName}）下，測試集與保留集 H₁（先分群是否勝過 Gamma）的具體結論與三因子成因。不要寫冗餘前言。
+請回覆 JSON（嚴禁誇大或掩飾負向差值，停用「Gamma」或「號模型」等代號，請一律使用「群組 1～K 模型」「未分群之對照模型」「群組」「個股」）：
+1. executiveSummary: 約 100~140 字，以 H₁ 假說檢定判決為主軸，直接說明在鎖定因子 A（${algoMeta.label}, K=${experiment.config.clustering.k}）與因子 C（${archMeta.shortName}）下，測試集與保留集 H₁（分群獨立訓練模型是否優於未分群之對照模型）的具體結論與三因子成因。不要寫冗餘前言。
 2. regimeDrivers: 3 點簡潔歸因（依序對應因子 A 邊界結構、因子 B 策略權重差異、因子 C 架構適配性，每點 ≤ 35 字）。
 3. riskNote: 1 句核心結構偏移或樣本外風險提醒（≤ 45 字）。
 4. formattedCitationAPA: 標準 APA 第七版格式引文（含 ${algoMeta.label}、${archMeta.shortName} 及 ${tradeDate} TWSE/TPEx/Yahoo Finance 資料）。
@@ -141,7 +141,7 @@ ${crossInfoLine}
     contents: prompt,
     config: {
       systemInstruction:
-        '你是一位資深台股量化研究員，專注於「分群方法 × 分群有無（H₁）× RL架構」三因子實證檢定。只輸出凝練、客觀、完全忠於傳入數據之繁體中文 JSON，不寫空泛敘述。',
+        '你是一位資深台股量化研究員，專注於「因子 A（分群方法）× 因子 B（有無分群策略 H₁）× 因子 C（強化學習架構）」三因子實證檢定。只輸出凝練、客觀、完全忠於傳入數據且詞彙統一（分群獨立訓練模型、未分群之對照模型、群組、個股）之繁體中文 JSON。',
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,

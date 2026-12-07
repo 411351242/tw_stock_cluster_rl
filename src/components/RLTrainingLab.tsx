@@ -260,7 +260,7 @@ export const RLTrainingLab: React.FC<RLTrainingLabProps> = ({
                 04. 強化學習實驗室（因子 B 對照 × 因子 C 架構）
               </h2>
               <p className="text-[11px] text-slate-400 mt-0.5 font-mono-tabular">
-                鎖定因子 A 分群，統一因子 C 架構同步訓練 1～{clusteringConfig.k} 號與全域 Gamma
+                鎖定因子 A 分群，統一因子 C 架構同步訓練群組 1～{clusteringConfig.k} 模型與未分群之對照模型
               </p>
             </div>
 
@@ -472,7 +472,7 @@ export const RLTrainingLab: React.FC<RLTrainingLabProps> = ({
             {trainingBusy ? (
               <>
                 <RefreshCw className="w-4 h-4 animate-spin" />
-                正在以 {selectedArchMeta.shortName} 訓練 1～{clusteringConfig.k} 號與 Gamma...
+                正在以 {selectedArchMeta.shortName} 訓練群組 1～{clusteringConfig.k} 模型與未分群之對照模型...
               </>
             ) : (
               <>
@@ -488,7 +488,7 @@ export const RLTrainingLab: React.FC<RLTrainingLabProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800/80">
             <div>
               <h3 className="text-sm font-semibold text-slate-100">
-                真實逐輪收斂曲線（統一架構 {experimentArchMeta.shortName}）：{activeCluster?.modelName ?? '1號模型'} vs. Gamma
+                真實逐輪收斂曲線（統一架構 {experimentArchMeta.shortName}）：{activeCluster?.modelName ?? '群組 1 模型'} vs. 未分群之對照模型
               </h3>
               <p className="text-xs text-slate-400 mt-0.5 font-mono-tabular">
                 {experiment
@@ -525,10 +525,10 @@ export const RLTrainingLab: React.FC<RLTrainingLabProps> = ({
               </span>
               <div className="flex items-center gap-4 text-[11px]">
                 <span className="inline-flex items-center gap-1.5 text-sky-400">
-                  <span className="w-3 h-0.5 bg-sky-400 inline-block" /> {activeCluster?.modelName ?? '1號模型'}（群內 {activeCluster?.memberCount ?? 0} 檔路徑）
+                  <span className="w-3 h-0.5 bg-sky-400 inline-block" /> {activeCluster?.modelName ?? '群組 1 模型'}（群內 {activeCluster?.memberCount ?? 0} 檔路徑）
                 </span>
                 <span className="inline-flex items-center gap-1.5 text-amber-400">
-                  <span className="w-3 h-0.5 bg-amber-400 inline-block" /> Gamma 模型（全市場 {experiment?.eligibleStockCount ?? 0} 檔路徑）
+                  <span className="w-3 h-0.5 bg-amber-400 inline-block" /> 未分群之對照模型（全市場 {experiment?.eligibleStockCount ?? 0} 檔路徑）
                 </span>
               </div>
             </div>
@@ -591,7 +591,7 @@ export const RLTrainingLab: React.FC<RLTrainingLabProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             <div className="lg:col-span-6 bg-[#0D131F] border border-slate-800 rounded-md p-3">
               <div className="text-xs text-slate-300 font-medium mb-1">
-                TD / Advantage 誤差收斂曲線（1～{experiment?.config.clustering.k ?? clusteringConfig.k} 號平均 vs. Gamma）
+                TD / Advantage 誤差收斂曲線（群組 1～{experiment?.config.clustering.k ?? clusteringConfig.k} 平均 vs. 未分群之對照模型）
               </div>
               {lossSvg && (
                 <svg viewBox={`0 0 ${lossSvg.W} ${lossSvg.H}`} className="w-full h-[110px]">
@@ -614,7 +614,7 @@ export const RLTrainingLab: React.FC<RLTrainingLabProps> = ({
             <div className="lg:col-span-6 bg-[#0D131F] border border-slate-800 rounded-md p-3 flex flex-col justify-between space-y-2">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-slate-200">
-                  {activeCluster?.modelName} 訓練成分股（共 {activeCluster?.memberCount ?? 0} 檔）
+                  {activeCluster?.modelName} 訓練個股（共 {activeCluster?.memberCount ?? 0} 檔）
                 </span>
                 <span className="font-mono-tabular text-[11px] text-slate-400">
                   年化波動 {activeCluster?.centroid.annualVolPct.toFixed(1)}%

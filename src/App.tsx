@@ -42,17 +42,18 @@ import { CrossFactorMatrixSection } from './components/CrossFactorMatrixSection'
 import { BacktestComparison } from './components/BacktestComparison';
 import { NLPCitationsSection } from './components/NLPCitationsSection';
 import { DataPipelineSection } from './components/DataPipelineSection';
+import { WorkflowStepper } from './components/WorkflowStepper';
 
 export type ReportTab =
-  | 'overview'
+  | 'data-pipeline'
   | 'clustering-diag'
   | 'clustering'
   | 'rl-lab'
   | 'attribution'
-  | 'cross-matrix'
   | 'backtest'
-  | 'nlp-citations'
-  | 'data-pipeline';
+  | 'cross-matrix'
+  | 'overview'
+  | 'nlp-citations';
 
 const NAV_ITEMS: Array<{
   id: ReportTab;
@@ -61,19 +62,19 @@ const NAV_ITEMS: Array<{
   shortTitle: string;
   icon: React.FC<{ className?: string }>;
 }> = [
-  { id: 'overview', index: '01', label: '01. 研究總覽與假說', shortTitle: '研究總覽與假說', icon: FileText },
+  { id: 'data-pipeline', index: '01', label: '01. 資料管線與時序切分', shortTitle: '資料管線與時序切分', icon: Database },
   { id: 'clustering-diag', index: '02', label: '02. 分群實驗與診斷', shortTitle: '分群實驗與診斷', icon: Sliders },
   { id: 'clustering', index: '03', label: '03. 全市場分群光譜', shortTitle: '全市場分群光譜', icon: Layers },
   { id: 'rl-lab', index: '04', label: '04. 強化學習實驗室', shortTitle: '強化學習實驗室', icon: Cpu },
   { id: 'attribution', index: '05', label: '05. 模型決策歸因', shortTitle: '模型決策歸因', icon: GitBranch },
-  { id: 'cross-matrix', index: '06', label: '06. 架構交叉因子分析', shortTitle: '架構交叉因子分析', icon: Grid },
-  { id: 'backtest', index: '07', label: '07. 基準對比與回測', shortTitle: '基準對比與回測', icon: BarChart3 },
-  { id: 'nlp-citations', index: '08', label: '08. 分群深度歸納與文獻', shortTitle: '分群深度歸納與文獻', icon: BookOpen },
-  { id: 'data-pipeline', index: '09', label: '09. 原始與處理資料集', shortTitle: '原始與處理資料集', icon: Database },
+  { id: 'backtest', index: '06', label: '06. 基準對比與回測', shortTitle: '基準對比與回測', icon: BarChart3 },
+  { id: 'cross-matrix', index: '07', label: '07. 跨架構交叉矩陣與 ANOVA', shortTitle: '跨架構交叉矩陣', icon: Grid },
+  { id: 'overview', index: '08', label: '08. 研究假說總覽與總結', shortTitle: '研究假說總覽', icon: FileText },
+  { id: 'nlp-citations', index: '09', label: '09. 群組深度歸納與文獻', shortTitle: '群組深度歸納與文獻', icon: BookOpen },
 ];
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<ReportTab>('overview');
+  const [activeTab, setActiveTab] = useState<ReportTab>('data-pipeline');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [universe, setUniverse] = useState<MarketUniverseResponse | null>(null);
@@ -285,6 +286,17 @@ export default function App() {
   };
 
   const handleStartCrossMatrix = async (passesPerArch: number) => {
+    const prevSnapshot = crossJob;
+    setCrossJob((prev) => ({
+      jobId: prev?.jobId || `xf_pending_${Date.now()}`,
+      running: true,
+      completedCount: 0,
+      totalCount: 4,
+      currentArch: 'TD_Q_LEARNING',
+      error: null,
+      result: prev?.result ?? null,
+    }));
+
     try {
       const res = await fetch('/api/rl/cross-matrix/start', {
         method: 'POST',
@@ -302,13 +314,29 @@ export default function App() {
         }),
       });
       if (res.ok) {
-        const statusRes = await fetch('/api/rl/cross-matrix/status');
-        if (statusRes.ok) {
-          setCrossJob((await statusRes.json()) as CrossFactorJobStatus);
-        }
+        setCrossJob((await res.json()) as CrossFactorJobStatus);
+      } else {
+        const errBody = await res.json().catch(() => ({}));
+        setCrossJob({
+          jobId: prevSnapshot?.jobId || '',
+          running: false,
+          completedCount: prevSnapshot?.completedCount ?? 0,
+          totalCount: prevSnapshot?.totalCount ?? 4,
+          currentArch: null,
+          error: (errBody as { error?: string }).error || '啟動交叉因子分析失敗',
+          result: prevSnapshot?.result ?? null,
+        });
       }
     } catch {
-      // ignore
+      setCrossJob({
+        jobId: prevSnapshot?.jobId || '',
+        running: false,
+        completedCount: prevSnapshot?.completedCount ?? 0,
+        totalCount: prevSnapshot?.totalCount ?? 4,
+        currentArch: null,
+        error: '網路連線異常，無法啟動交叉因子分析',
+        result: prevSnapshot?.result ?? null,
+      });
     }
   };
 
@@ -342,20 +370,16 @@ export default function App() {
 
   const handleSelectClusterAndNavigate = (
     clusterId: number,
-    targetTab:
-      | 'clustering-diag'
-      | 'clustering'
-      | 'rl-lab'
-      | 'attribution'
-      | 'cross-matrix'
-      | 'backtest'
-      | 'nlp-citations'
+    targetTab: ReportTab
   ) => {
     setActiveClusterId(clusterId);
     if (targetTab === 'clustering') {
       setExplorerClusterFilter(clusterId);
     }
     setActiveTab(targetTab);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   };
 
   const handleExportReport = () => {
@@ -378,14 +402,14 @@ export default function App() {
       : null;
 
     const lines: string[] = [
-      `# TW-ClusterRL 三因子實證研究報告（分群方法 × 有無分群 H₁ × RL 架構）`,
+      `# TW-ClusterRL 三因子實證研究報告（因子 A 分群方法 × 因子 B 有無分群策略 H₁ × 因子 C 強化學習架構）`,
       ``,
       `- 交易資料截止日：${tradeDate}`,
-      `- 因子 A（分群設定）：K=${kCount} 群 · ${algoMeta.label} · 距離=${experiment?.config.clustering.distanceMetric ?? clusteringConfig.distanceMetric} · 標準化=${experiment?.config.clustering.standardization ?? clusteringConfig.standardization} · 動能窗口=${experiment?.config.clustering.momentumWindowDays ?? clusteringConfig.momentumWindowDays}日`,
-      `- 因子 B（分群策略檢定 H₁）：1～${kCount} 號聚落分群模型 vs. 全市場不拆群 Gamma 模型`,
-      `- 因子 C（統一控制 RL 架構）：${archName}（η=${experiment?.config.learningRate ?? 0.045}, γ=${experiment?.config.gamma ?? 0.9}, 成本=${experiment?.config.txCostBps ?? 15} bps）`,
-      `- 全市場上市櫃清單：${universe?.meta.totalCount ?? 0} 檔（上市 ${universe?.meta.twseCount ?? 0} / 上櫃 ${universe?.meta.tpexCount ?? 0}）`,
-      `- 五年期訓練合格樣本：${experiment?.eligibleStockCount ?? 0} 檔（已排除掛牌未滿 ${experiment?.config.minTradingDays ?? 750} 交易日企業 ${experiment?.excludedStockCount ?? 0} 檔）`,
+      `- 因子 A（分群方法）：K=${kCount} 群組 · ${algoMeta.label} · 距離=${experiment?.config.clustering.distanceMetric ?? clusteringConfig.distanceMetric} · 標準化=${experiment?.config.clustering.standardization ?? clusteringConfig.standardization} · 動能窗口=${experiment?.config.clustering.momentumWindowDays ?? clusteringConfig.momentumWindowDays}日`,
+      `- 因子 B（有無分群策略 H₁）：分群獨立訓練模型（群組 1～${kCount} 模型）vs. 未分群之對照模型`,
+      `- 因子 C（統一控制強化學習架構）：${archName}（η=${experiment?.config.learningRate ?? 0.045}, γ=${experiment?.config.gamma ?? 0.9}, 成本=${experiment?.config.txCostBps ?? 15} bps）`,
+      `- 全市場上市櫃個股清單：${universe?.meta.totalCount ?? 0} 檔個股（上市 ${universe?.meta.twseCount ?? 0} / 上櫃 ${universe?.meta.tpexCount ?? 0}）`,
+      `- 五年期訓練合格樣本：${experiment?.eligibleStockCount ?? 0} 檔個股（已排除掛牌未滿 ${experiment?.config.minTradingDays ?? 750} 交易日個股 ${experiment?.excludedStockCount ?? 0} 檔）`,
       `- 零資料洩漏切分：訓練集 ${experiment?.config.trainPct ?? 60}% (${experiment?.splitBoundaries.trainStart ?? ''} ~ ${experiment?.splitBoundaries.trainEnd ?? ''}) · 測試集 ${experiment?.config.testPct ?? 25}% (${experiment?.splitBoundaries.testStart ?? ''} ~ ${experiment?.splitBoundaries.testEnd ?? ''}) · 保留集 ${experiment?.config.reservePct ?? 15}% (${experiment?.splitBoundaries.reserveStart ?? ''} ~ ${experiment?.splitBoundaries.reserveEnd ?? ''})`,
       ``,
     ];
@@ -403,7 +427,7 @@ export default function App() {
       lines.push(``);
     }
 
-    lines.push(`## 二、H₁ 假說檢定總結（因子 B：1～${kCount} 號分群模型 vs. 全域 Gamma）`);
+    lines.push(`## 二、H₁ 假說檢定總結（因子 B：分群獨立訓練模型 vs. 未分群之對照模型）`);
     if (experiment && h1Test && h1Reserve) {
       lines.push(
         `- 測試集（TEST）判決：**${h1Test.label}**｜夏普 ${experiment.overallClusterRLTest.sharpeRatio.toFixed(2)} vs. ${experiment.overallGammaTest.sharpeRatio.toFixed(2)}（Δ ${h1Test.sharpeDelta >= 0 ? '+' : ''}${h1Test.sharpeDelta.toFixed(2)}）｜累積報酬 ${experiment.overallClusterRLTest.cumulativeReturnPct >= 0 ? '+' : ''}${experiment.overallClusterRLTest.cumulativeReturnPct.toFixed(2)}% vs. ${experiment.overallGammaTest.cumulativeReturnPct >= 0 ? '+' : ''}${experiment.overallGammaTest.cumulativeReturnPct.toFixed(2)}%（Δ ${h1Test.returnDelta >= 0 ? '+' : ''}${h1Test.returnDelta.toFixed(2)}%）｜準確率 Δ ${h1Test.accDelta >= 0 ? '+' : ''}${h1Test.accDelta.toFixed(2)}%｜RMSE Δ ${h1Test.rmseReduction >= 0 ? '-' : '+'}${Math.abs(h1Test.rmseReduction).toFixed(3)}%`
@@ -416,7 +440,7 @@ export default function App() {
     }
     lines.push(``);
 
-    lines.push(`## 三、1～${kCount} 號分群模型明細與逐群 H₁ 判決`);
+    lines.push(`## 三、群組 1～${kCount} 模型明細與逐群組 H₁ 判決`);
     lines.push(``);
 
     for (const c of experiment?.clusters ?? []) {
@@ -425,12 +449,12 @@ export default function App() {
       );
       const ch1Test = evaluateH1Verdict(c.testMetrics, c.gammaOnClusterTest);
       const ch1Reserve = evaluateH1Verdict(c.reserveMetrics, c.gammaOnClusterReserve);
-      lines.push(`### ${c.modelName}：${c.label}（${c.memberCount} 檔）`);
+      lines.push(`### ${c.modelName}：${c.label}（${c.memberCount} 檔個股）`);
       lines.push(
-        `- 測試集 H₁ 判決：${ch1Test.shortLabel}｜夏普 ${c.testMetrics.sharpeRatio.toFixed(2)} vs. ${c.gammaOnClusterTest.sharpeRatio.toFixed(2)}（Δ ${ch1Test.sharpeDelta >= 0 ? '+' : ''}${ch1Test.sharpeDelta.toFixed(2)}）· 報酬 ${c.testMetrics.cumulativeReturnPct.toFixed(2)}% vs. ${c.gammaOnClusterTest.cumulativeReturnPct.toFixed(2)}%（Δ ${ch1Test.returnDelta >= 0 ? '+' : ''}${ch1Test.returnDelta.toFixed(2)}%）`
+        `- 測試集 H₁ 判決：${ch1Test.shortLabel}｜夏普 ${c.testMetrics.sharpeRatio.toFixed(2)} vs. 未分群對照 ${c.gammaOnClusterTest.sharpeRatio.toFixed(2)}（Δ ${ch1Test.sharpeDelta >= 0 ? '+' : ''}${ch1Test.sharpeDelta.toFixed(2)}）· 報酬 ${c.testMetrics.cumulativeReturnPct.toFixed(2)}% vs. ${c.gammaOnClusterTest.cumulativeReturnPct.toFixed(2)}%（Δ ${ch1Test.returnDelta >= 0 ? '+' : ''}${ch1Test.returnDelta.toFixed(2)}%）`
       );
       lines.push(
-        `- 近期保留集 H₁ 判決：${ch1Reserve.shortLabel}｜夏普 ${c.reserveMetrics.sharpeRatio.toFixed(2)} vs. ${c.gammaOnClusterReserve.sharpeRatio.toFixed(2)}（Δ ${ch1Reserve.sharpeDelta >= 0 ? '+' : ''}${ch1Reserve.sharpeDelta.toFixed(2)}）· 報酬 ${c.reserveMetrics.cumulativeReturnPct.toFixed(2)}% vs. ${c.gammaOnClusterReserve.cumulativeReturnPct.toFixed(2)}%`
+        `- 近期保留集 H₁ 判決：${ch1Reserve.shortLabel}｜夏普 ${c.reserveMetrics.sharpeRatio.toFixed(2)} vs. 未分群對照 ${c.gammaOnClusterReserve.sharpeRatio.toFixed(2)}（Δ ${ch1Reserve.sharpeDelta >= 0 ? '+' : ''}${ch1Reserve.sharpeDelta.toFixed(2)}）· 報酬 ${c.reserveMetrics.cumulativeReturnPct.toFixed(2)}% vs. ${c.gammaOnClusterReserve.cumulativeReturnPct.toFixed(2)}%`
       );
       if (policy) {
         lines.push(
@@ -444,14 +468,14 @@ export default function App() {
       const cm = crossJob.result;
       const cmAlgo = CLUSTERING_ALGORITHMS[cm.clusteringConfig.algorithm] ?? algoMeta;
       lines.push(
-        `## 四、鎖定因子 A（${cmAlgo.label} K=${cm.clusteringConfig.k}）下的「因子 B (H₁) × 因子 C (4 種 RL 架構)」交叉實證矩陣`
+        `## 四、鎖定因子 A（${cmAlgo.label} K=${cm.clusteringConfig.k}）下的「因子 B (H₁) × 因子 C (4 種強化學習架構)」交叉實證矩陣`
       );
       lines.push(
-        `- 最佳交叉組合：${cm.interactionStats.bestPairClusterName} × ${cm.interactionStats.bestPairArchName}（夏普 ${cm.interactionStats.bestPairSharpe.toFixed(2)}） · 全矩陣平均 H₁ 超額夏普：${cm.interactionStats.avgClusteringAlpha >= 0 ? '+' : ''}${cm.interactionStats.avgClusteringAlpha.toFixed(2)}`
+        `- 最佳交叉組合：${cm.interactionStats.bestPairClusterName} × ${cm.interactionStats.bestPairArchName}（夏普 ${cm.interactionStats.bestPairSharpe.toFixed(2)}） · 全矩陣平均分群超額效益 ΔSharpe：${cm.interactionStats.avgClusteringAlpha >= 0 ? '+' : ''}${cm.interactionStats.avgClusteringAlpha.toFixed(2)}`
       );
       for (const b of cm.bestFitByCluster) {
         lines.push(
-          `- ${b.modelName}（${b.clusterLabel}）：最適配架構 ${b.bestArchName}（測試夏普 ${b.bestTestSharpe.toFixed(2)}，H₁ Δ ${b.bestSharpeAlpha >= 0 ? '+' : ''}${b.bestSharpeAlpha.toFixed(2)}）`
+          `- ${b.modelName}（${b.clusterLabel}）：最適配架構 ${b.bestArchName}（測試夏普 ${b.bestTestSharpe.toFixed(2)}，分群超額效益 ΔSharpe ${b.bestSharpeAlpha >= 0 ? '+' : ''}${b.bestSharpeAlpha.toFixed(2)}）`
         );
       }
       lines.push(``);
@@ -667,100 +691,106 @@ export default function App() {
           )}
 
           <>
+            {activeTab === 'data-pipeline' && (
+              <DataPipelineSection
+                universe={universe}
+                experiment={experiment}
+                syncStatus={syncStatus}
+              />
+            )}
+
+            {activeTab === 'clustering-diag' && (
+              <ClusteringDiagnosticsSection
+                clusteringConfig={clusteringConfig}
+                diagnostics={diagnostics}
+                diagnoseBusy={diagnoseBusy}
+                diagnoseError={diagnoseError}
+                onRunDiagnose={handleRunDiagnose}
+                onApplyAndGoToRL={handleApplyClusteringAndGoToRL}
+              />
+            )}
+
+            {activeTab === 'clustering' && (
+              <ClusteringExplorer
+                universe={universe}
+                experiment={experiment}
+                selectedClusterId={explorerClusterFilter}
+                onSelectClusterId={setExplorerClusterFilter}
+              />
+            )}
+
+            {activeTab === 'rl-lab' && (
+              <RLTrainingLab
+                experiment={experiment}
+                clusteringConfig={clusteringConfig}
+                syncStatus={syncStatus}
+                selectedClusterId={activeClusterId}
+                onSelectClusterId={setActiveClusterId}
+                trainingBusy={trainingBusy}
+                trainingError={trainingError}
+                onRunTraining={handleRunTraining}
+                onStartFullSync={handleStartFullSync}
+                onPauseFullSync={handlePauseFullSync}
+                onNavigateToClusteringDiag={() => setActiveTab('clustering-diag')}
+              />
+            )}
+
+            {activeTab === 'attribution' && (
+              <DecisionAttributionSection
+                experiment={experiment}
+                selectedClusterId={activeClusterId}
+                onSelectClusterId={setActiveClusterId}
+              />
+            )}
+
+            {activeTab === 'backtest' && (
+              <BacktestComparison
+                experiment={experiment}
+                selectedClusterId={activeClusterId}
+                onSelectClusterId={setActiveClusterId}
+              />
+            )}
+
+            {activeTab === 'cross-matrix' && (
+              <CrossFactorMatrixSection
+                experiment={experiment}
+                clusteringConfig={clusteringConfig}
+                crossJob={crossJob}
+                onStartCrossMatrix={handleStartCrossMatrix}
+                onSelectClusterAndNavigate={(cid, tab) =>
+                  handleSelectClusterAndNavigate(cid, tab)
+                }
+              />
+            )}
+
             {activeTab === 'overview' && (
-                <OverviewSection
-                  universe={universe}
-                  experiment={experiment}
-                  syncStatus={syncStatus}
-                  loading={loading}
-                  trainingBusy={trainingBusy}
-                  onSelectClusterAndNavigate={handleSelectClusterAndNavigate}
-                />
-              )}
+              <OverviewSection
+                universe={universe}
+                experiment={experiment}
+                syncStatus={syncStatus}
+                loading={loading}
+                trainingBusy={trainingBusy}
+                onSelectClusterAndNavigate={handleSelectClusterAndNavigate}
+              />
+            )}
 
-              {activeTab === 'clustering-diag' && (
-                <ClusteringDiagnosticsSection
-                  clusteringConfig={clusteringConfig}
-                  diagnostics={diagnostics}
-                  diagnoseBusy={diagnoseBusy}
-                  diagnoseError={diagnoseError}
-                  onRunDiagnose={handleRunDiagnose}
-                  onApplyAndGoToRL={handleApplyClusteringAndGoToRL}
-                />
-              )}
-
-              {activeTab === 'clustering' && (
-                <ClusteringExplorer
-                  universe={universe}
-                  experiment={experiment}
-                  selectedClusterId={explorerClusterFilter}
-                  onSelectClusterId={setExplorerClusterFilter}
-                />
-              )}
-
-              {activeTab === 'rl-lab' && (
-                <RLTrainingLab
-                  experiment={experiment}
-                  clusteringConfig={clusteringConfig}
-                  syncStatus={syncStatus}
-                  selectedClusterId={activeClusterId}
-                  onSelectClusterId={setActiveClusterId}
-                  trainingBusy={trainingBusy}
-                  trainingError={trainingError}
-                  onRunTraining={handleRunTraining}
-                  onStartFullSync={handleStartFullSync}
-                  onPauseFullSync={handlePauseFullSync}
-                  onNavigateToClusteringDiag={() => setActiveTab('clustering-diag')}
-                />
-              )}
-
-              {activeTab === 'attribution' && (
-                <DecisionAttributionSection
-                  experiment={experiment}
-                  selectedClusterId={activeClusterId}
-                  onSelectClusterId={setActiveClusterId}
-                />
-              )}
-
-              {activeTab === 'cross-matrix' && (
-                <CrossFactorMatrixSection
-                  experiment={experiment}
-                  clusteringConfig={clusteringConfig}
-                  crossJob={crossJob}
-                  onStartCrossMatrix={handleStartCrossMatrix}
-                  onSelectClusterAndNavigate={(cid, tab) =>
-                    handleSelectClusterAndNavigate(cid, tab)
-                  }
-                />
-              )}
-
-              {activeTab === 'backtest' && (
-                <BacktestComparison
-                  experiment={experiment}
-                  selectedClusterId={activeClusterId}
-                  onSelectClusterId={setActiveClusterId}
-                />
-              )}
-
-              {activeTab === 'nlp-citations' && (
-                <NLPCitationsSection
-                  universe={universe}
-                  experiment={experiment}
-                  crossMatrix={crossJob?.result ?? null}
-                  selectedClusterId={activeClusterId}
-                  onSelectClusterId={setActiveClusterId}
-                  onNavigateToCrossMatrix={() => setActiveTab('cross-matrix')}
-                />
-              )}
-
-              {activeTab === 'data-pipeline' && (
-                <DataPipelineSection
-                  universe={universe}
-                  experiment={experiment}
-                  syncStatus={syncStatus}
-                />
-              )}
+            {activeTab === 'nlp-citations' && (
+              <NLPCitationsSection
+                universe={universe}
+                experiment={experiment}
+                crossMatrix={crossJob?.result ?? null}
+                selectedClusterId={activeClusterId}
+                onSelectClusterId={setActiveClusterId}
+                onNavigateToCrossMatrix={() => setActiveTab('cross-matrix')}
+              />
+            )}
           </>
+
+          <WorkflowStepper
+            items={NAV_ITEMS}
+            activeId={activeTab}
+            onSelect={setActiveTab}
+          />
         </main>
       </div>
     </div>

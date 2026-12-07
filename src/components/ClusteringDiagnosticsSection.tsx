@@ -220,7 +220,7 @@ export const ClusteringDiagnosticsSection: React.FC<ClusteringDiagnosticsSection
           {/* K Clusters Slider */}
           <div className="space-y-2 bg-[#0D131F] border border-slate-800 rounded-md p-3.5">
             <div className="flex justify-between text-xs">
-              <span className="text-slate-200 font-medium">分群數量 K（對應 1～{draft.k} 號模型）</span>
+              <span className="text-slate-200 font-medium">分群數量 K（對應群組 1～{draft.k} 模型）</span>
               <span className="font-mono-tabular text-sky-400 font-semibold">K = {draft.k}</span>
             </div>
             <input
@@ -671,7 +671,7 @@ export const ClusteringDiagnosticsSection: React.FC<ClusteringDiagnosticsSection
           <div className="border border-slate-800/90 bg-[#111827] rounded-lg overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-800/80 flex items-center justify-between">
               <h3 className="text-sm font-semibold text-slate-100">
-                各聚落內聚度與分離品質明細（K = {diagnostics?.config.k ?? draft.k}）
+                各群組內聚度與分離品質明細（K = {diagnostics?.config.k ?? draft.k}）
               </h3>
               <span className="text-[11px] text-slate-400">
                 高 Silhouette（&gt; 0.25）代表同群走勢一致性高
@@ -681,8 +681,8 @@ export const ClusteringDiagnosticsSection: React.FC<ClusteringDiagnosticsSection
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-800 bg-[#0D131F] text-[11px] text-slate-400">
-                    <th className="py-2.5 px-4">聚落標籤</th>
-                    <th className="py-2.5 px-3 text-right">成分股數</th>
+                    <th className="py-2.5 px-4">群組標籤</th>
+                    <th className="py-2.5 px-3 text-right">群內個股數</th>
                     <th className="py-2.5 px-3 text-right">群內變異數</th>
                     <th className="py-2.5 px-3 text-right">平均 Silhouette</th>
                     <th className="py-2.5 px-3 text-right">最低 Silhouette</th>
@@ -740,7 +740,7 @@ export const ClusteringDiagnosticsSection: React.FC<ClusteringDiagnosticsSection
               個股分群邊界診斷：指派群心距離 (d₁) vs. 次近替代群距離 (d₂)
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              檢驗每檔個股為何被歸入目前聚落、距離邊界有多近（餘裕 Δ = d₂ - d₁ 越小表示愈接近兩群交界）
+              檢驗每檔個股為何被歸入目前群組、距離邊界有多近（餘裕 Δ = d₂ - d₁ 越小表示愈接近兩群交界）
             </p>
           </div>
 
@@ -763,7 +763,7 @@ export const ClusteringDiagnosticsSection: React.FC<ClusteringDiagnosticsSection
               }
               className="px-2.5 py-1.5 text-xs bg-[#090D16] border border-slate-700 rounded text-slate-200 focus:outline-none focus:border-sky-500"
             >
-              <option value="all">全部聚落 (K={diagnostics?.config.k ?? draft.k})</option>
+              <option value="all">全部群組 (K={diagnostics?.config.k ?? draft.k})</option>
               {(diagnostics?.perClusterQuality ?? []).map((c) => (
                 <option key={c.clusterId} value={c.clusterId}>
                   {c.modelName} ({c.memberCount} 檔)

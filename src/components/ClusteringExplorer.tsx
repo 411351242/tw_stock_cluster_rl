@@ -761,7 +761,7 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
                   : 'text-slate-400 hover:text-slate-100'
               }`}
             >
-              全聚落
+              全群組
             </button>
             {clusterButtons.map((c) => (
               <button
@@ -837,8 +837,8 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
                   <span className="text-slate-300">動能 {hovered5YStock.stock.trainMom60dPct >= 0 ? '+' : ''}{hovered5YStock.stock.trainMom60dPct.toFixed(1)}%</span>
                 </div>
                 <div className="text-[11px] font-mono-tabular mt-1 text-slate-400">
-                  測試勝差 {hovered5YStock.stock.outperformanceTestPct >= 0 ? '+' : ''}
-                  {hovered5YStock.stock.outperformanceTestPct.toFixed(1)}% (vs Gamma)
+                  測試超額 Δ {hovered5YStock.stock.outperformanceTestPct >= 0 ? '+' : ''}
+                  {hovered5YStock.stock.outperformanceTestPct.toFixed(1)}% (vs. 未分群之對照模型)
                 </div>
               </div>
             )}
@@ -888,7 +888,7 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
                   style={{ backgroundColor: c.color }}
                 />
                 <span>
-                  {c.shortLabel} {c.fullName.replace(/^聚落 \d+（|）$/g, '').slice(0, 8)}
+                  {c.shortLabel} {c.fullName.replace(/^(?:聚落|群組) \d+（|）$/g, '').slice(0, 8)}
                 </span>
               </button>
             ))}
@@ -916,7 +916,7 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
                     </h3>
                   </div>
                   <div className="text-right font-mono-tabular">
-                    <div className="text-xs text-slate-400">測試集超額 vs Gamma</div>
+                    <div className="text-xs text-slate-400">測試集超額 vs. 未分群對照</div>
                     <div
                       className={`text-lg font-semibold ${
                         selected5YStock.outperformanceTestPct >= 0 ? 'text-sky-400' : 'text-amber-400'
@@ -1120,14 +1120,14 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
 
                     <div className="grid grid-cols-2 gap-3 text-xs font-mono-tabular">
                       <div className="bg-[#0D131F] border border-slate-800 rounded-md p-3 space-y-1">
-                        <div className="text-[11px] text-slate-400 font-sans">測試集策略報酬 ({selected5YStock.modelName} vs Gamma)</div>
+                        <div className="text-[11px] text-slate-400 font-sans">測試集策略報酬 ({selected5YStock.modelName} vs. 未分群對照)</div>
                         <div className="flex items-baseline justify-between">
                           <span className="text-sky-400 font-semibold">
                             {selected5YStock.testClusterReturnPct >= 0 ? '+' : ''}
                             {selected5YStock.testClusterReturnPct.toFixed(1)}%
                           </span>
                           <span className="text-amber-400 text-[11px]">
-                            Gamma {selected5YStock.testGammaReturnPct >= 0 ? '+' : ''}
+                            未分群對照 {selected5YStock.testGammaReturnPct >= 0 ? '+' : ''}
                             {selected5YStock.testGammaReturnPct.toFixed(1)}%
                           </span>
                         </div>
@@ -1137,14 +1137,14 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
                       </div>
 
                       <div className="bg-[#0D131F] border border-slate-800 rounded-md p-3 space-y-1">
-                        <div className="text-[11px] text-slate-400 font-sans">近期保留集報酬 ({selected5YStock.modelName} vs Gamma)</div>
+                        <div className="text-[11px] text-slate-400 font-sans">近期保留集報酬 ({selected5YStock.modelName} vs. 未分群對照)</div>
                         <div className="flex items-baseline justify-between">
                           <span className="text-violet-400 font-semibold">
                             {selected5YStock.reserveClusterReturnPct >= 0 ? '+' : ''}
                             {selected5YStock.reserveClusterReturnPct.toFixed(1)}%
                           </span>
                           <span className="text-amber-400 text-[11px]">
-                            Gamma {selected5YStock.reserveGammaReturnPct >= 0 ? '+' : ''}
+                            未分群對照 {selected5YStock.reserveGammaReturnPct >= 0 ? '+' : ''}
                             {selected5YStock.reserveGammaReturnPct.toFixed(1)}%
                           </span>
                         </div>
@@ -1229,7 +1229,7 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
                   <span className="text-[11px] text-slate-400">
                     {historyData?.historySource === 'live_yahoo_tw'
                       ? '歷史日線：即時市場序列'
-                      : '歷史日線：聚落波動校準'}
+                      : '歷史日線：群組波動校準'}
                   </span>
                 )}
               </div>
@@ -1345,10 +1345,10 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
                             <span className="w-3 h-0.5 bg-slate-400 inline-block" /> 實盤收盤
                           </span>
                           <span className="inline-flex items-center gap-1.5 text-sky-400">
-                            <span className="w-3 h-0.5 bg-sky-400 inline-block" /> 分群專屬 RL
+                            <span className="w-3 h-0.5 bg-sky-400 inline-block" /> 分群獨立訓練模型
                           </span>
                           <span className="inline-flex items-center gap-1.5 text-amber-400">
-                            <span className="w-3 h-0.5 bg-amber-400 inline-block" /> 全域基準 RL
+                            <span className="w-3 h-0.5 bg-amber-400 inline-block" /> 未分群之對照模型
                           </span>
                         </div>
                       </div>
@@ -1361,8 +1361,8 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
                         <thead>
                           <tr className="bg-[#0D131F] text-slate-400 border-b border-slate-800">
                             <th className="py-1.5 px-2.5 text-left">期別</th>
-                            <th className="py-1.5 px-2 text-right">分群 RL 目標價</th>
-                            <th className="py-1.5 px-2 text-right">全域基準</th>
+                            <th className="py-1.5 px-2 text-right">分群模型目標價</th>
+                            <th className="py-1.5 px-2 text-right">未分群對照</th>
                             <th className="py-1.5 px-2.5 text-right">策略訊號</th>
                           </tr>
                         </thead>
@@ -1390,7 +1390,7 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
             </>
           ) : (
             <div className="h-full flex items-center justify-center text-xs text-slate-400">
-              請從左側散佈圖選擇任一台股標的
+              請從左側散佈圖選擇任一台股個股
             </div>
           )}
         </section>
@@ -1401,7 +1401,7 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
         <div className="px-5 py-3.5 border-b border-slate-800/80 flex items-center justify-between gap-4">
           <h3 className="text-sm font-semibold text-slate-100">
             {spectrumMode === 'train_5y'
-              ? '五年期訓練集分群成分股明細（顯示全部合格訓練樣本）'
+              ? '五年期訓練集分群個股明細（顯示全部合格訓練樣本）'
               : '全市場當日快照分群明細（顯示前 60 筆依成交量排序）'}
           </h3>
           <span className="text-xs text-slate-400 font-mono-tabular">
@@ -1418,8 +1418,8 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
                   <th className="py-2.5 px-3 whitespace-nowrap">對應模型</th>
                   <th className="py-2.5 px-3 text-right whitespace-nowrap">訓練集波動</th>
                   <th className="py-2.5 px-3 text-right whitespace-nowrap">訓練集 60D 動能</th>
-                  <th className="py-2.5 px-3 text-right whitespace-nowrap">測試集報酬 (vs Gamma)</th>
-                  <th className="py-2.5 px-4 text-right whitespace-nowrap">保留集報酬 (vs Gamma)</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">測試集報酬 (vs. 未分群對照)</th>
+                  <th className="py-2.5 px-4 text-right whitespace-nowrap">保留集報酬 (vs. 未分群對照)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60 text-xs">
@@ -1499,7 +1499,7 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
                 <tr className="text-[11px] font-medium text-slate-400">
                   <th className="py-2.5 px-4 whitespace-nowrap">代號 / 名稱</th>
                   <th className="py-2.5 px-3 whitespace-nowrap">市場與產業</th>
-                  <th className="py-2.5 px-3 whitespace-nowrap">歸屬聚落</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">歸屬群組</th>
                   <th className="py-2.5 px-3 text-right whitespace-nowrap">收盤/成交價</th>
                   <th className="py-2.5 px-3 text-right whitespace-nowrap">漲跌幅</th>
                   <th className="py-2.5 px-3 text-right whitespace-nowrap">年化波動</th>

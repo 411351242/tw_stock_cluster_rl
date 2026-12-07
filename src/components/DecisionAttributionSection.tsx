@@ -136,7 +136,7 @@ export const DecisionAttributionSection: React.FC<DecisionAttributionSectionProp
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-800/80">
           <div>
             <p className="text-xs font-medium text-sky-400">
-              05. 因子 B 策略歸因與逐日追蹤（先分群 vs. 全域 Gamma）
+              05. 因子 B 策略歸因與逐日追蹤（分群獨立訓練模型 vs. 未分群之對照模型）
             </p>
             <h2 className="text-lg font-semibold text-slate-50 mt-0.5">
               8 維狀態權重熱力圖與個股逐日決策推演
@@ -167,7 +167,7 @@ export const DecisionAttributionSection: React.FC<DecisionAttributionSectionProp
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              差異矩陣 (分群 − Gamma)
+              差異矩陣 (分群 − 未分群對照)
             </button>
           </div>
         </div>
@@ -211,8 +211,8 @@ export const DecisionAttributionSection: React.FC<DecisionAttributionSectionProp
           <div className="px-5 py-3.5 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-slate-100">
               {matrixMode === 'side_by_side'
-                ? `${clusterSnap.modelName} 動作權重矩陣（對比右側 Gamma 模型）`
-                : `決策權重差異矩陣：${clusterSnap.modelName} − Gamma（揭示分群專精訊號）`}
+                ? `${clusterSnap.modelName} 動作權重矩陣（對比右側未分群之對照模型）`
+                : `決策權重差異矩陣：${clusterSnap.modelName} − 未分群之對照模型（揭示分群專精訊號）`}
             </h3>
             <span className="text-[11px] text-slate-400">
               藍底正值＝促進該動作 · 紅底負值＝抑制該動作
@@ -230,10 +230,10 @@ export const DecisionAttributionSection: React.FC<DecisionAttributionSectionProp
                       <th className="py-2.5 px-2 text-right text-sky-400">分群: 觀望(0)</th>
                       <th className="py-2.5 px-2 text-right text-sky-400">分群: 多頭(+1)</th>
                       <th className="py-2.5 px-2 text-right text-amber-400 border-l border-slate-800">
-                        Gamma: 減碼
+                        未分群: 減碼
                       </th>
-                      <th className="py-2.5 px-2 text-right text-amber-400">Gamma: 觀望</th>
-                      <th className="py-2.5 px-3 text-right text-amber-400">Gamma: 多頭</th>
+                      <th className="py-2.5 px-2 text-right text-amber-400">未分群: 觀望</th>
+                      <th className="py-2.5 px-3 text-right text-amber-400">未分群: 多頭</th>
                     </>
                   ) : (
                     <>
@@ -314,7 +314,7 @@ export const DecisionAttributionSection: React.FC<DecisionAttributionSectionProp
                 次日報酬率預測權重（LMS Linear Value）
               </h3>
               <p className="text-[11px] text-slate-400 mt-0.5">
-                比較 {clusterSnap.modelName}（藍）與 Gamma 模型（琥珀）對明日漲跌幅的因子靈敏度
+                比較 {clusterSnap.modelName}（藍）與未分群之對照模型（琥珀）對明日漲跌幅的因子靈敏度
               </p>
             </div>
 
@@ -368,7 +368,7 @@ export const DecisionAttributionSection: React.FC<DecisionAttributionSectionProp
           </div>
 
           <div className="p-3 bg-[#0D131F] border border-slate-800 rounded text-[11px] text-slate-400">
-            異質混合導致 Gamma 因子權重相互抵銷；分群模型保留同質聚落的主導非對稱權重。
+            異質混合導致未分群之對照模型因子權重相互抵銷；分群獨立訓練模型保留同質群組的主導非對稱權重。
           </div>
         </div>
       </section>
@@ -384,10 +384,10 @@ export const DecisionAttributionSection: React.FC<DecisionAttributionSectionProp
               {traceData
                 ? `${traceData.code} ${traceData.name}（${traceData.modelName}） · 區間 ${traceData.splitDateRange} · ${traceData.modelName} 累積 ${
                     traceData.clusterCumRetPct >= 0 ? '+' : ''
-                  }${traceData.clusterCumRetPct.toFixed(2)}% vs. Gamma ${
+                  }${traceData.clusterCumRetPct.toFixed(2)}% vs. 未分群對照 ${
                     traceData.gammaCumRetPct >= 0 ? '+' : ''
                   }${traceData.gammaCumRetPct.toFixed(2)}%`
-                : '選擇群內成分股即可展開逐日決策紀錄...'}
+                : '選擇群內個股即可展開逐日決策紀錄...'}
             </p>
           </div>
 
@@ -466,9 +466,9 @@ export const DecisionAttributionSection: React.FC<DecisionAttributionSectionProp
                     <th className="py-2.5 px-2 text-right">收盤 / 次日%</th>
                     <th className="py-2.5 px-2 text-right">RSI14 / 月乖離</th>
                     <th className="py-2.5 px-2 text-center">{traceData.modelName}動作</th>
-                    <th className="py-2.5 px-2 text-center">Gamma動作</th>
+                    <th className="py-2.5 px-2 text-center">未分群對照動作</th>
                     <th className="py-2.5 px-2 text-right">當日淨損益</th>
-                    <th className="py-2.5 px-3 text-right">累積淨值 (C/G)</th>
+                    <th className="py-2.5 px-3 text-right">累積淨值 (分群/未分群)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60 text-xs font-mono-tabular">
@@ -564,7 +564,7 @@ export const DecisionAttributionSection: React.FC<DecisionAttributionSectionProp
                             </span>
                             <span className="text-slate-500 mx-1.5">/</span>
                             <span className="text-amber-400">
-                              Gamma {selectedDay.gammaScores[idx].toFixed(3)}
+                              未分群對照 {selectedDay.gammaScores[idx].toFixed(3)}
                             </span>
                           </div>
                         </div>

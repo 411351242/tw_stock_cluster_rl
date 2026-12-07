@@ -869,7 +869,8 @@ function deriveClusterArchetypeLabel(
 function runClusteringAndDiagnostics(
   stocks: PreparedStock[],
   config: ClusteringConfig,
-  trainDateRange: string
+  trainDateRange: string,
+  skipElbowSweep = false
 ): ClusteringDiagnostics {
   const n = stocks.length;
   const vecs = buildWeightedClusterVectors(stocks, config);
@@ -943,8 +944,8 @@ function runClusteringAndDiagnostics(
     const archetype = deriveClusterArchetypeLabel(c, config.k, avgVol, avgMom, medianVol);
     perClusterQuality.push({
       clusterId: c,
-      modelName: `${c + 1}號模型`,
-      label: `聚落 ${c + 1}（${archetype}）`,
+      modelName: `群組 ${c + 1} 模型`,
+      label: `群組 ${c + 1}（${archetype}）`,
       color: CLUSTER_PALETTE_10[c % CLUSTER_PALETTE_10.length],
       memberCount: mc,
       withinVariance: Number(withinVar.toFixed(3)),
@@ -956,34 +957,36 @@ function runClusteringAndDiagnostics(
 
   // 4. Elbow & Silhouette sweep across K = 2..10
   const elbowCurve: ElbowCurvePoint[] = [];
-  for (let testK = 2; testK <= 10; testK++) {
-    if (testK === config.k) {
-      elbowCurve.push({
-        k: testK,
-        inertia: fit.inertia,
-        avgSilhouette: qual.avgSilhouette,
-        daviesBouldin: qual.daviesBouldin,
-      });
-    } else {
-      const kConfig: ClusteringConfig = {
-        ...config,
-        k: testK,
-        maxIterations: Math.min(20, config.maxIterations),
-      };
-      const sweepFit = fitClusteringCore(vecs, testK, kConfig);
-      const sweepQual = computeSeparationQuality(
-        vecs,
-        sweepFit.assignments,
-        sweepFit.centroids,
-        testK,
-        effectiveMetric
-      );
-      elbowCurve.push({
-        k: testK,
-        inertia: sweepFit.inertia,
-        avgSilhouette: sweepQual.avgSilhouette,
-        daviesBouldin: sweepQual.daviesBouldin,
-      });
+  if (!skipElbowSweep) {
+    for (let testK = 2; testK <= 10; testK++) {
+      if (testK === config.k) {
+        elbowCurve.push({
+          k: testK,
+          inertia: fit.inertia,
+          avgSilhouette: qual.avgSilhouette,
+          daviesBouldin: qual.daviesBouldin,
+        });
+      } else {
+        const kConfig: ClusteringConfig = {
+          ...config,
+          k: testK,
+          maxIterations: Math.min(20, config.maxIterations),
+        };
+        const sweepFit = fitClusteringCore(vecs, testK, kConfig);
+        const sweepQual = computeSeparationQuality(
+          vecs,
+          sweepFit.assignments,
+          sweepFit.centroids,
+          testK,
+          effectiveMetric
+        );
+        elbowCurve.push({
+          k: testK,
+          inertia: sweepFit.inertia,
+          avgSilhouette: sweepQual.avgSilhouette,
+          daviesBouldin: sweepQual.daviesBouldin,
+        });
+      }
     }
   }
 
@@ -994,9 +997,9 @@ function runClusteringAndDiagnostics(
       market: s.rec.market,
       sector: s.rec.sector,
       assignedClusterId: s.clusterId,
-      assignedModelName: `${s.clusterId + 1}號模型`,
+      assignedModelName: `群組 ${s.clusterId + 1} 模型`,
       nearestAltClusterId: s.nearestAltClusterId,
-      nearestAltModelName: `${s.nearestAltClusterId + 1}號模型`,
+      nearestAltModelName: `群組 ${s.nearestAltClusterId + 1} 模型`,
       distAssigned: s.distAssigned,
       distNearestAlt: s.distNearestAlt,
       margin: Number((s.distNearestAlt - s.distAssigned).toFixed(3)),
@@ -1364,6 +1367,88 @@ let crossJobState: CrossFactorJobStatus = {
   result: null,
 };
 
+function normalizeLegacyGroupText(text: string): string {
+  return text
+    .replace(/^(\d+)號模型$/, '群組 $1 模型')
+    .replace(/Gamma 模型/g, '未分群之對照模型')
+    .replace(/聚落\s*(\d+)/g, '群組 $1')
+    .replace(/聚落/g, '群組');
+}
+
+function normalizeLegacyLabelsInExperiment(exp: RealExperimentResult): RealExperimentResult {
+  if (exp.clusteringDiagnostics) {
+    exp.clusteringDiagnostics.perClusterQuality?.forEach((q) => {
+      q.modelName = `群組 ${q.clusterId + 1} 模型`;
+      q.label = normalizeLegacyGroupText(q.label);
+    });
+    exp.clusteringDiagnostics.boundaryAudit?.forEach((b) => {
+      b.assignedModelName = `群組 ${b.assignedClusterId + 1} 模型`;
+      b.nearestAltModelName = `群組 ${b.nearestAltClusterId + 1} 模型`;
+    });
+  }
+  exp.clusters?.forEach((c) => {
+    c.modelName = `群組 ${c.clusterId + 1} 模型`;
+    c.label = normalizeLegacyGroupText(c.label);
+  });
+  exp.stockResults?.forEach((s) => {
+    s.modelName = `群組 ${s.clusterId + 1} 模型`;
+  });
+  if (exp.policySnapshots) {
+    exp.policySnapshots.clusterModels?.forEach((m) => {
+      if (typeof m.clusterId === 'number') {
+        m.modelName = `群組 ${m.clusterId + 1} 模型`;
+      }
+    });
+    if (exp.policySnapshots.gammaModel) {
+      exp.policySnapshots.gammaModel.modelName = '未分群之對照模型';
+    }
+  }
+  return exp;
+}
+
+function normalizeLegacyLabelsInMatrix(matrix: CrossFactorMatrixResult): CrossFactorMatrixResult {
+  matrix.cells?.forEach((cell) => {
+    cell.modelName = `群組 ${cell.clusterId + 1} 模型`;
+    cell.clusterLabel = normalizeLegacyGroupText(cell.clusterLabel);
+  });
+  matrix.bestFitByCluster?.forEach((b) => {
+    b.modelName = `群組 ${b.clusterId + 1} 模型`;
+    b.clusterLabel = normalizeLegacyGroupText(b.clusterLabel);
+  });
+  if (matrix.interactionStats?.bestPairClusterName) {
+    matrix.interactionStats.bestPairClusterName = normalizeLegacyGroupText(
+      matrix.interactionStats.bestPairClusterName
+    );
+  }
+  if (matrix.anova?.metrics) {
+    for (const tbl of Object.values(matrix.anova.metrics)) {
+      if (!tbl) continue;
+      tbl.rows?.forEach((r) => {
+        if (r.termId === 'factorB') {
+          r.label = '因子 B（有無分群策略：分群獨立訓練模型 vs. 未分群之對照模型）';
+        } else if (r.termId === 'factorC') {
+          r.label = '因子 C（強化學習架構）';
+        } else if (r.termId === 'cluster') {
+          r.label = '群組分層（群組 1～K）';
+        } else if (r.termId === 'bxC') {
+          r.label = '交互作用 B × C（有無分群策略 × 強化學習架構）';
+        } else if (r.termId === 'bxCluster') {
+          r.label = '交互作用 B × 群組（H₁ 群組異質性）';
+        } else if (r.termId === 'cxCluster') {
+          r.label = '交互作用 C × 群組（架構適配差異）';
+        } else if (r.termId === 'bxCxCluster') {
+          r.label = '三階交互 B × C × 群組（完整三因子）';
+        }
+      });
+      tbl.clusterPairedTests?.forEach((c) => {
+        c.modelName = `群組 ${c.clusterId + 1} 模型`;
+        c.clusterLabel = normalizeLegacyGroupText(c.clusterLabel);
+      });
+    }
+  }
+  return matrix;
+}
+
 function hydrateRLCachesFromDisk(): void {
   if (cachesHydrated) return;
   cachesHydrated = true;
@@ -1385,9 +1470,10 @@ function hydrateRLCachesFromDisk(): void {
         Array.isArray(parsed.featureMeans) &&
         Array.isArray(parsed.featureStds)
       ) {
-        latestExperimentCache = parsed.result;
+        const normalized = normalizeLegacyLabelsInExperiment(parsed.result);
+        latestExperimentCache = normalized;
         latestTrainedBundle = {
-          result: parsed.result,
+          result: normalized,
           clusterAgents: parsed.clusterAgents,
           gammaAgent: parsed.gammaAgent,
           featureMeans: parsed.featureMeans,
@@ -1405,12 +1491,13 @@ function hydrateRLCachesFromDisk(): void {
       const raw = fs.readFileSync(CROSS_MATRIX_CACHE_FILE, 'utf8');
       const parsed = JSON.parse(raw) as CrossFactorMatrixResult;
       if (parsed && Array.isArray(parsed.cells) && parsed.cells.length > 0) {
-        latestCrossMatrix = parsed;
+        const normalizedMatrix = normalizeLegacyLabelsInMatrix(parsed);
+        latestCrossMatrix = normalizedMatrix;
         if (!crossJobState.running && !crossJobState.result) {
           crossJobState = {
             ...crossJobState,
-            jobId: parsed.runId || 'cached_matrix',
-            result: parsed,
+            jobId: normalizedMatrix.runId || 'cached_matrix',
+            result: normalizedMatrix,
           };
         }
       }
@@ -1758,8 +1845,8 @@ function trainAndEvaluateSingleArchitecture(
 
     clusters.push({
       clusterId: k,
-      modelName: `${k + 1}號模型`,
-      label: qMeta?.label ?? `聚落 ${k + 1}`,
+      modelName: `群組 ${k + 1} 模型`,
+      label: qMeta?.label ?? `群組 ${k + 1}`,
       color: qMeta?.color ?? CLUSTER_PALETTE_10[k % CLUSTER_PALETTE_10.length],
       memberCount: mCount,
       memberCodes: members.map((m) => m.rec.code),
@@ -1791,7 +1878,7 @@ function trainAndEvaluateSingleArchitecture(
     });
 
     clusterPolicySnapshots.push(
-      buildPolicySnapshot(`C${k + 1}`, `${k + 1}號模型`, k, clusterAgents[k], cTest.actionCounts)
+      buildPolicySnapshot(`C${k + 1}`, `群組 ${k + 1} 模型`, k, clusterAgents[k], cTest.actionCounts)
     );
 
     for (const m of members) {
@@ -1805,7 +1892,7 @@ function trainAndEvaluateSingleArchitecture(
         market: m.rec.market,
         sector: m.rec.sector,
         clusterId: k,
-        modelName: `${k + 1}號模型`,
+        modelName: `群組 ${k + 1} 模型`,
         trainAnnualVolPct: Number(m.rawFeatures.annualVol.toFixed(2)),
         trainMom60dPct: Number(m.rawFeatures.momentum.toFixed(2)),
         trainMaxDrawdownPct: Number(m.rawFeatures.maxDrawdown.toFixed(2)),
@@ -1850,7 +1937,7 @@ function trainAndEvaluateSingleArchitecture(
 
   const gammaPolicySnapshot = buildPolicySnapshot(
     'GAMMA',
-    'Gamma 模型',
+    '未分群之對照模型',
     'GAMMA',
     gammaAgent,
     overallGammaTestEval.actionCounts
@@ -2061,7 +2148,7 @@ export async function traceStockDecisions(
   const clusterAgent = bundle.clusterAgents[st.clusterId];
   const gammaAgent = bundle.gammaAgent;
   if (!clusterAgent) {
-    throw new Error(`找不到群集 ${st.clusterId + 1} 對應模型權重`);
+    throw new Error(`找不到群組 ${st.clusterId + 1} 對應模型權重`);
   }
 
   const txRate = bundle.result.config.txCostBps / 10000;
@@ -2179,7 +2266,7 @@ export async function traceStockDecisions(
     market: st.rec.market,
     sector: st.rec.sector,
     clusterId: st.clusterId,
-    modelName: `${st.clusterId + 1}號模型`,
+    modelName: `群組 ${st.clusterId + 1} 模型`,
     rlArchitecture: bundle.result.config.rlArchitecture,
     split,
     splitDateRange:
@@ -2247,279 +2334,286 @@ export async function startCrossFactorMatrixJob(
     result: latestCrossMatrix,
   };
 
-  // Run asynchronously so polling stays crisp and non-blocking
-  (async () => {
-    const t0 = Date.now();
-    try {
-      await ensurePrioritySeedCached();
-      const { splitBoundaries, prepared } = prepareEligibleUniverse(
-        baseConfig.trainPct,
-        baseConfig.testPct,
-        baseConfig.minTradingDays,
-        baseConfig.clustering.momentumWindowDays
-      );
+  // Defer worker execution to next tick so POST /start flushes HTTP response immediately (<5ms)
+  setImmediate(() => {
+    void (async () => {
+      const t0 = Date.now();
+      try {
+        await ensurePrioritySeedCached();
+        await new Promise((r) => setTimeout(r, 10));
 
-      const diagnostics = runClusteringAndDiagnostics(
-        prepared,
-        baseConfig.clustering,
-        `${splitBoundaries.trainStart} ~ ${splitBoundaries.trainEnd}`
-      );
-      const { featureMeans, featureStds } = computeTrainFeatureStats(prepared);
-
-      const cells: CrossFactorCell[] = [];
-      const archSummaries: CrossFactorArchSummary[] = [];
-      const obsByMetric: Record<AnovaMetricKey, StockAnovaObs[]> = {
-        sharpe: [],
-        returnPct: [],
-        dirAcc: [],
-        rmsePct: [],
-      };
-
-      for (let i = 0; i < VALID_ARCHS.length; i++) {
-        const arch = VALID_ARCHS[i];
-        crossJobState = {
-          ...crossJobState,
-          currentArch: arch,
-        };
-
-        // Yield to event loop so Express stays responsive to GET /status
-        await new Promise((r) => setTimeout(r, 20));
-
-        const archStart = Date.now();
-        const archCfg: TrainConfig = { ...baseConfig, rlArchitecture: arch };
-        const res = trainAndEvaluateSingleArchitecture(
-          prepared,
-          diagnostics,
-          featureMeans,
-          featureStds,
-          archCfg
+        const { splitBoundaries, prepared } = prepareEligibleUniverse(
+          baseConfig.trainPct,
+          baseConfig.testPct,
+          baseConfig.minTradingDays,
+          baseConfig.clustering.momentumWindowDays
         );
+        await new Promise((r) => setTimeout(r, 10));
 
-        for (const sr of res.stockResults) {
-          obsByMetric.sharpe.push({
-            code: sr.code,
-            clusterId: sr.clusterId,
-            archIdx: i,
-            clusterVal: sr.testClusterSharpe ?? 0,
-            gammaVal: sr.testGammaSharpe ?? 0,
-          });
-          obsByMetric.returnPct.push({
-            code: sr.code,
-            clusterId: sr.clusterId,
-            archIdx: i,
-            clusterVal: sr.testClusterReturnPct,
-            gammaVal: sr.testGammaReturnPct,
-          });
-          obsByMetric.dirAcc.push({
-            code: sr.code,
-            clusterId: sr.clusterId,
-            archIdx: i,
-            clusterVal: sr.testClusterDirAcc,
-            gammaVal: sr.testGammaDirAcc,
-          });
-          obsByMetric.rmsePct.push({
-            code: sr.code,
-            clusterId: sr.clusterId,
-            archIdx: i,
-            clusterVal: sr.testClusterRmse ?? 0,
-            gammaVal: sr.testGammaRmse ?? 0,
-          });
-        }
+        // Skip redundant K=2..10 Elbow sweep during 4xK matrix run for fast, non-blocking startup
+        const diagnostics = runClusteringAndDiagnostics(
+          prepared,
+          baseConfig.clustering,
+          `${splitBoundaries.trainStart} ~ ${splitBoundaries.trainEnd}`,
+          true
+        );
+        const { featureMeans, featureStds } = computeTrainFeatureStats(prepared);
 
-        let winCount = 0;
-        for (const c of res.clusters) {
-          if (c.testMetrics.sharpeRatio >= c.gammaOnClusterTest.sharpeRatio) winCount++;
-          cells.push({
-            clusterId: c.clusterId,
-            modelName: c.modelName,
-            clusterLabel: c.label,
+        const cells: CrossFactorCell[] = [];
+        const archSummaries: CrossFactorArchSummary[] = [];
+        const obsByMetric: Record<AnovaMetricKey, StockAnovaObs[]> = {
+          sharpe: [],
+          returnPct: [],
+          dirAcc: [],
+          rmsePct: [],
+        };
+
+        for (let i = 0; i < VALID_ARCHS.length; i++) {
+          const arch = VALID_ARCHS[i];
+          crossJobState = {
+            ...crossJobState,
+            currentArch: arch,
+          };
+
+          // Yield to event loop so Express stays responsive to GET /status
+          await new Promise((r) => setTimeout(r, 15));
+
+          const archStart = Date.now();
+          const archCfg: TrainConfig = { ...baseConfig, rlArchitecture: arch };
+          const res = trainAndEvaluateSingleArchitecture(
+            prepared,
+            diagnostics,
+            featureMeans,
+            featureStds,
+            archCfg
+          );
+
+          for (const sr of res.stockResults) {
+            obsByMetric.sharpe.push({
+              code: sr.code,
+              clusterId: sr.clusterId,
+              archIdx: i,
+              clusterVal: sr.testClusterSharpe ?? 0,
+              gammaVal: sr.testGammaSharpe ?? 0,
+            });
+            obsByMetric.returnPct.push({
+              code: sr.code,
+              clusterId: sr.clusterId,
+              archIdx: i,
+              clusterVal: sr.testClusterReturnPct,
+              gammaVal: sr.testGammaReturnPct,
+            });
+            obsByMetric.dirAcc.push({
+              code: sr.code,
+              clusterId: sr.clusterId,
+              archIdx: i,
+              clusterVal: sr.testClusterDirAcc,
+              gammaVal: sr.testGammaDirAcc,
+            });
+            obsByMetric.rmsePct.push({
+              code: sr.code,
+              clusterId: sr.clusterId,
+              archIdx: i,
+              clusterVal: sr.testClusterRmse ?? 0,
+              gammaVal: sr.testGammaRmse ?? 0,
+            });
+          }
+
+          let winCount = 0;
+          for (const c of res.clusters) {
+            if (c.testMetrics.sharpeRatio >= c.gammaOnClusterTest.sharpeRatio) winCount++;
+            cells.push({
+              clusterId: c.clusterId,
+              modelName: c.modelName,
+              clusterLabel: c.label,
+              rlArchitecture: arch,
+              clusterTestSharpe: c.testMetrics.sharpeRatio,
+              gammaTestSharpe: c.gammaOnClusterTest.sharpeRatio,
+              sharpeAlpha: Number(
+                (c.testMetrics.sharpeRatio - c.gammaOnClusterTest.sharpeRatio).toFixed(2)
+              ),
+              clusterTestReturnPct: c.testMetrics.cumulativeReturnPct,
+              gammaTestReturnPct: c.gammaOnClusterTest.cumulativeReturnPct,
+              returnAlphaPct: Number(
+                (c.testMetrics.cumulativeReturnPct - c.gammaOnClusterTest.cumulativeReturnPct).toFixed(2)
+              ),
+              clusterReserveReturnPct: c.reserveMetrics.cumulativeReturnPct,
+              gammaReserveReturnPct: c.gammaOnClusterReserve.cumulativeReturnPct,
+              reserveAlphaPct: Number(
+                (
+                  c.reserveMetrics.cumulativeReturnPct - c.gammaOnClusterReserve.cumulativeReturnPct
+                ).toFixed(2)
+              ),
+              clusterTestDirAcc: c.testMetrics.directionalAccuracy,
+              gammaTestDirAcc: c.gammaOnClusterTest.directionalAccuracy,
+              clusterTestRmse: c.testMetrics.rmsePct,
+              gammaTestRmse: c.gammaOnClusterTest.rmsePct,
+              clusterMaxDrawdownPct: c.testMetrics.maxDrawdownPct,
+            });
+          }
+
+          archSummaries.push({
             rlArchitecture: arch,
-            clusterTestSharpe: c.testMetrics.sharpeRatio,
-            gammaTestSharpe: c.gammaOnClusterTest.sharpeRatio,
-            sharpeAlpha: Number(
-              (c.testMetrics.sharpeRatio - c.gammaOnClusterTest.sharpeRatio).toFixed(2)
+            shortName: RL_ARCHITECTURES[arch].shortName,
+            overallClusterTestSharpe: res.overallClusterRLTest.sharpeRatio,
+            overallGammaTestSharpe: res.overallGammaTest.sharpeRatio,
+            overallClusterTestReturnPct: res.overallClusterRLTest.cumulativeReturnPct,
+            overallGammaTestReturnPct: res.overallGammaTest.cumulativeReturnPct,
+            overallClusterReserveReturnPct: res.overallClusterRLReserve.cumulativeReturnPct,
+            overallGammaReserveReturnPct: res.overallGammaReserve.cumulativeReturnPct,
+            overallClusterDirAcc: res.overallClusterRLTest.directionalAccuracy,
+            overallGammaDirAcc: res.overallGammaTest.directionalAccuracy,
+            clusterWinCount: winCount,
+            durationMs: Date.now() - archStart,
+          });
+
+          crossJobState = {
+            ...crossJobState,
+            completedCount: i + 1,
+          };
+        }
+
+        // Compute Two-Way Interaction Diagnostics & Best Fit per Cluster
+        const K = baseConfig.clustering.k;
+        const bestFitByCluster: CrossFactorBestFitRow[] = [];
+        const clusterMeans: number[] = [];
+
+        for (let c = 0; c < K; c++) {
+          const cCells = cells.filter((x) => x.clusterId === c);
+          const qMeta = diagnostics.perClusterQuality[c];
+          const sorted = [...cCells].sort((a, b) => b.clusterTestSharpe - a.clusterTestSharpe);
+          const best = sorted[0];
+          const worst = sorted[sorted.length - 1];
+          const meanS =
+            cCells.reduce((s, x) => s + x.clusterTestSharpe, 0) / Math.max(1, cCells.length);
+          clusterMeans.push(meanS);
+
+          bestFitByCluster.push({
+            clusterId: c,
+            modelName: `群組 ${c + 1} 模型`,
+            clusterLabel: qMeta?.label ?? `群組 ${c + 1}`,
+            color: qMeta?.color ?? CLUSTER_PALETTE_10[c % CLUSTER_PALETTE_10.length],
+            memberCount: qMeta?.memberCount ?? 0,
+            bestArchId: best?.rlArchitecture ?? 'TD_Q_LEARNING',
+            bestArchName: best ? RL_ARCHITECTURES[best.rlArchitecture].shortName : '--',
+            bestTestSharpe: best?.clusterTestSharpe ?? 0,
+            bestSharpeAlpha: best?.sharpeAlpha ?? 0,
+            gammaBestSharpe: best?.gammaTestSharpe ?? 0,
+            sharpeSpreadAcrossArchs: Number(
+              ((best?.clusterTestSharpe ?? 0) - (worst?.clusterTestSharpe ?? 0)).toFixed(2)
             ),
-            clusterTestReturnPct: c.testMetrics.cumulativeReturnPct,
-            gammaTestReturnPct: c.gammaOnClusterTest.cumulativeReturnPct,
-            returnAlphaPct: Number(
-              (c.testMetrics.cumulativeReturnPct - c.gammaOnClusterTest.cumulativeReturnPct).toFixed(2)
-            ),
-            clusterReserveReturnPct: c.reserveMetrics.cumulativeReturnPct,
-            gammaReserveReturnPct: c.gammaOnClusterReserve.cumulativeReturnPct,
-            reserveAlphaPct: Number(
-              (
-                c.reserveMetrics.cumulativeReturnPct - c.gammaOnClusterReserve.cumulativeReturnPct
-              ).toFixed(2)
-            ),
-            clusterTestDirAcc: c.testMetrics.directionalAccuracy,
-            gammaTestDirAcc: c.gammaOnClusterTest.directionalAccuracy,
-            clusterTestRmse: c.testMetrics.rmsePct,
-            gammaTestRmse: c.gammaOnClusterTest.rmsePct,
-            clusterMaxDrawdownPct: c.testMetrics.maxDrawdownPct,
           });
         }
 
-        archSummaries.push({
-          rlArchitecture: arch,
-          shortName: RL_ARCHITECTURES[arch].shortName,
-          overallClusterTestSharpe: res.overallClusterRLTest.sharpeRatio,
-          overallGammaTestSharpe: res.overallGammaTest.sharpeRatio,
-          overallClusterTestReturnPct: res.overallClusterRLTest.cumulativeReturnPct,
-          overallGammaTestReturnPct: res.overallGammaTest.cumulativeReturnPct,
-          overallClusterReserveReturnPct: res.overallClusterRLReserve.cumulativeReturnPct,
-          overallGammaReserveReturnPct: res.overallGammaReserve.cumulativeReturnPct,
-          overallClusterDirAcc: res.overallClusterRLTest.directionalAccuracy,
-          overallGammaDirAcc: res.overallGammaTest.directionalAccuracy,
-          clusterWinCount: winCount,
-          durationMs: Date.now() - archStart,
+        const archMeans = VALID_ARCHS.map((arch) => {
+          const aCells = cells.filter((x) => x.rlArchitecture === arch);
+          return aCells.reduce((s, x) => s + x.clusterTestSharpe, 0) / Math.max(1, aCells.length);
         });
 
+        const grandMean =
+          cells.reduce((s, x) => s + x.clusterTestSharpe, 0) / Math.max(1, cells.length);
+
+        let maxInteraction = 0;
+        let bestPair = cells[0];
+        for (const cell of cells) {
+          const aIdx = VALID_ARCHS.indexOf(cell.rlArchitecture);
+          const expectedAdditive =
+            clusterMeans[cell.clusterId] + archMeans[Math.max(0, aIdx)] - grandMean;
+          const inter = cell.clusterTestSharpe - expectedAdditive;
+          if (inter > maxInteraction) maxInteraction = inter;
+          if (!bestPair || cell.clusterTestSharpe > bestPair.clusterTestSharpe) {
+            bestPair = cell;
+          }
+        }
+
+        const avgAlpha = cells.reduce((s, x) => s + x.sharpeAlpha, 0) / Math.max(1, cells.length);
+
+        const clustersMeta = bestFitByCluster.map((b) => ({
+          clusterId: b.clusterId,
+          modelName: b.modelName,
+          clusterLabel: b.clusterLabel,
+          color: b.color,
+        }));
+
+        const anova: MultiMetricAnovaReport = {
+          generatedAt: new Date().toISOString(),
+          alphaLevels: [0.01, 0.05, 0.1],
+          metrics: {
+            sharpe: computeAnovaMetricTable({
+              metric: 'sharpe',
+              observations: obsByMetric.sharpe,
+              clustersMeta,
+              archCount: VALID_ARCHS.length,
+            }),
+            returnPct: computeAnovaMetricTable({
+              metric: 'returnPct',
+              observations: obsByMetric.returnPct,
+              clustersMeta,
+              archCount: VALID_ARCHS.length,
+            }),
+            dirAcc: computeAnovaMetricTable({
+              metric: 'dirAcc',
+              observations: obsByMetric.dirAcc,
+              clustersMeta,
+              archCount: VALID_ARCHS.length,
+            }),
+            rmsePct: computeAnovaMetricTable({
+              metric: 'rmsePct',
+              observations: obsByMetric.rmsePct,
+              clustersMeta,
+              archCount: VALID_ARCHS.length,
+            }),
+          },
+        };
+
+        const matrixResult: CrossFactorMatrixResult = {
+          runId: jobId,
+          generatedAt: new Date().toISOString(),
+          totalDurationMs: Date.now() - t0,
+          passesPerArch: baseConfig.passes,
+          clusteringConfig: baseConfig.clustering,
+          splitBoundaries,
+          cells,
+          archSummaries,
+          bestFitByCluster,
+          interactionStats: {
+            grandMeanSharpe: Number(grandMean.toFixed(2)),
+            clusterMainEffectRange: Number(
+              (Math.max(...clusterMeans) - Math.min(...clusterMeans)).toFixed(2)
+            ),
+            archMainEffectRange: Number(
+              (Math.max(...archMeans) - Math.min(...archMeans)).toFixed(2)
+            ),
+            avgClusteringAlpha: Number(avgAlpha.toFixed(2)),
+            maxInteractionGain: Number(maxInteraction.toFixed(2)),
+            bestPairClusterName: bestPair?.modelName ?? '--',
+            bestPairArchName: bestPair ? RL_ARCHITECTURES[bestPair.rlArchitecture].shortName : '--',
+            bestPairSharpe: bestPair?.clusterTestSharpe ?? 0,
+          },
+          anova,
+        };
+
+        latestCrossMatrix = matrixResult;
+        saveCrossMatrixToDisk(matrixResult);
+        crossJobState = {
+          jobId,
+          running: false,
+          completedCount: VALID_ARCHS.length,
+          totalCount: VALID_ARCHS.length,
+          currentArch: null,
+          error: null,
+          result: matrixResult,
+        };
+      } catch (err) {
         crossJobState = {
           ...crossJobState,
-          completedCount: i + 1,
+          running: false,
+          currentArch: null,
+          error: err instanceof Error ? err.message : '交叉因子矩陣訓練失敗',
         };
       }
-
-      // Compute Two-Way Interaction Diagnostics & Best Fit per Cluster
-      const K = baseConfig.clustering.k;
-      const bestFitByCluster: CrossFactorBestFitRow[] = [];
-      const clusterMeans: number[] = [];
-
-      for (let c = 0; c < K; c++) {
-        const cCells = cells.filter((x) => x.clusterId === c);
-        const qMeta = diagnostics.perClusterQuality[c];
-        const sorted = [...cCells].sort((a, b) => b.clusterTestSharpe - a.clusterTestSharpe);
-        const best = sorted[0];
-        const worst = sorted[sorted.length - 1];
-        const meanS =
-          cCells.reduce((s, x) => s + x.clusterTestSharpe, 0) / Math.max(1, cCells.length);
-        clusterMeans.push(meanS);
-
-        bestFitByCluster.push({
-          clusterId: c,
-          modelName: `${c + 1}號模型`,
-          clusterLabel: qMeta?.label ?? `聚落 ${c + 1}`,
-          color: qMeta?.color ?? CLUSTER_PALETTE_10[c % CLUSTER_PALETTE_10.length],
-          memberCount: qMeta?.memberCount ?? 0,
-          bestArchId: best?.rlArchitecture ?? 'TD_Q_LEARNING',
-          bestArchName: best ? RL_ARCHITECTURES[best.rlArchitecture].shortName : '--',
-          bestTestSharpe: best?.clusterTestSharpe ?? 0,
-          bestSharpeAlpha: best?.sharpeAlpha ?? 0,
-          gammaBestSharpe: best?.gammaTestSharpe ?? 0,
-          sharpeSpreadAcrossArchs: Number(
-            ((best?.clusterTestSharpe ?? 0) - (worst?.clusterTestSharpe ?? 0)).toFixed(2)
-          ),
-        });
-      }
-
-      const archMeans = VALID_ARCHS.map((arch) => {
-        const aCells = cells.filter((x) => x.rlArchitecture === arch);
-        return aCells.reduce((s, x) => s + x.clusterTestSharpe, 0) / Math.max(1, aCells.length);
-      });
-
-      const grandMean =
-        cells.reduce((s, x) => s + x.clusterTestSharpe, 0) / Math.max(1, cells.length);
-
-      let maxInteraction = 0;
-      let bestPair = cells[0];
-      for (const cell of cells) {
-        const aIdx = VALID_ARCHS.indexOf(cell.rlArchitecture);
-        const expectedAdditive =
-          clusterMeans[cell.clusterId] + archMeans[Math.max(0, aIdx)] - grandMean;
-        const inter = cell.clusterTestSharpe - expectedAdditive;
-        if (inter > maxInteraction) maxInteraction = inter;
-        if (!bestPair || cell.clusterTestSharpe > bestPair.clusterTestSharpe) {
-          bestPair = cell;
-        }
-      }
-
-      const avgAlpha = cells.reduce((s, x) => s + x.sharpeAlpha, 0) / Math.max(1, cells.length);
-
-      const clustersMeta = bestFitByCluster.map((b) => ({
-        clusterId: b.clusterId,
-        modelName: b.modelName,
-        clusterLabel: b.clusterLabel,
-        color: b.color,
-      }));
-
-      const anova: MultiMetricAnovaReport = {
-        generatedAt: new Date().toISOString(),
-        alphaLevels: [0.01, 0.05, 0.1],
-        metrics: {
-          sharpe: computeAnovaMetricTable({
-            metric: 'sharpe',
-            observations: obsByMetric.sharpe,
-            clustersMeta,
-            archCount: VALID_ARCHS.length,
-          }),
-          returnPct: computeAnovaMetricTable({
-            metric: 'returnPct',
-            observations: obsByMetric.returnPct,
-            clustersMeta,
-            archCount: VALID_ARCHS.length,
-          }),
-          dirAcc: computeAnovaMetricTable({
-            metric: 'dirAcc',
-            observations: obsByMetric.dirAcc,
-            clustersMeta,
-            archCount: VALID_ARCHS.length,
-          }),
-          rmsePct: computeAnovaMetricTable({
-            metric: 'rmsePct',
-            observations: obsByMetric.rmsePct,
-            clustersMeta,
-            archCount: VALID_ARCHS.length,
-          }),
-        },
-      };
-
-      const matrixResult: CrossFactorMatrixResult = {
-        runId: jobId,
-        generatedAt: new Date().toISOString(),
-        totalDurationMs: Date.now() - t0,
-        passesPerArch: baseConfig.passes,
-        clusteringConfig: baseConfig.clustering,
-        splitBoundaries,
-        cells,
-        archSummaries,
-        bestFitByCluster,
-        interactionStats: {
-          grandMeanSharpe: Number(grandMean.toFixed(2)),
-          clusterMainEffectRange: Number(
-            (Math.max(...clusterMeans) - Math.min(...clusterMeans)).toFixed(2)
-          ),
-          archMainEffectRange: Number(
-            (Math.max(...archMeans) - Math.min(...archMeans)).toFixed(2)
-          ),
-          avgClusteringAlpha: Number(avgAlpha.toFixed(2)),
-          maxInteractionGain: Number(maxInteraction.toFixed(2)),
-          bestPairClusterName: bestPair?.modelName ?? '--',
-          bestPairArchName: bestPair ? RL_ARCHITECTURES[bestPair.rlArchitecture].shortName : '--',
-          bestPairSharpe: bestPair?.clusterTestSharpe ?? 0,
-        },
-        anova,
-      };
-
-      latestCrossMatrix = matrixResult;
-      saveCrossMatrixToDisk(matrixResult);
-      crossJobState = {
-        jobId,
-        running: false,
-        completedCount: VALID_ARCHS.length,
-        totalCount: VALID_ARCHS.length,
-        currentArch: null,
-        error: null,
-        result: matrixResult,
-      };
-    } catch (err) {
-      crossJobState = {
-        ...crossJobState,
-        running: false,
-        currentArch: null,
-        error: err instanceof Error ? err.message : '交叉因子矩陣訓練失敗',
-      };
-    }
-  })();
+    })();
+  });
 
   return crossJobState;
 }

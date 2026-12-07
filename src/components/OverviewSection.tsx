@@ -70,15 +70,15 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-5 border-b border-slate-800/80">
           <div className="max-w-3xl space-y-2.5">
             <p className="text-xs font-medium tracking-wider text-sky-400">
-              01. 三因子實證研究總覽 · 因子 A ({activeAlgo.label} · K={kCount}) × 因子 B (先分群 vs Gamma) × 因子 C ({activeArch.shortName})
+              08. 三因子實證研究總覽與總結 · 因子 A ({activeAlgo.label} · K={kCount}) × 因子 B (分群獨立訓練 vs. 未分群對照) × 因子 C ({activeArch.shortName})
             </p>
             <h1 className="text-xl lg:text-2xl font-semibold text-slate-50 leading-snug">
-              H₁ 假說檢定：相同 RL 架構下，依股價行為分群訓練 1～{kCount} 號模型能否勝過全域 Gamma？
+              H₁ 假說檢定：相同 RL 架構下，依股價行為分群訓練群組 1～{kCount} 模型能否勝過未分群之對照模型？
             </h1>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400 font-mono-tabular">
               <span>因子 A 分群：{activeAlgo.label} (Silhouette {experiment?.clusteringDiagnostics.avgSilhouette.toFixed(3) ?? '--'})</span>
               <span aria-hidden="true">·</span>
-              <span>因子 B 對照：1～{kCount} 號分群模型 vs. 全市場 Gamma</span>
+              <span>因子 B 對照：分群獨立訓練模型（群組 1～{kCount} 模型）vs. 未分群之對照模型</span>
               <span aria-hidden="true">·</span>
               <span>因子 C 架構：{activeArch.shortName} ({activeArch.citationRef})</span>
             </div>
@@ -184,7 +184,7 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
           </div>
 
           <div className="space-y-1.5 sm:border-l sm:border-slate-800/80 sm:pl-6">
-            <p className="text-xs text-slate-400">測試集夏普比率（1～{kCount} 號 vs Gamma）</p>
+            <p className="text-xs text-slate-400">測試集夏普比率（分群模型 vs. 未分群對照）</p>
             <div className="flex items-baseline gap-2.5">
               <span className="text-2xl font-semibold text-sky-400 font-mono-tabular">
                 {testC ? testC.sharpeRatio.toFixed(2) : '--'}
@@ -204,12 +204,12 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
               </span>
             </div>
             <p className="text-xs text-slate-400 font-mono-tabular">
-              Gamma 對照夏普：{testG ? testG.sharpeRatio.toFixed(2) : '--'}
+              未分群對照夏普：{testG ? testG.sharpeRatio.toFixed(2) : '--'}
             </p>
           </div>
 
           <div className="space-y-1.5 xl:border-l xl:border-slate-800/80 xl:pl-6">
-            <p className="text-xs text-slate-400">測試集方向準確率（1～{kCount} 號 vs Gamma）</p>
+            <p className="text-xs text-slate-400">測試集方向準確率（分群模型 vs. 未分群對照）</p>
             <div className="flex items-baseline gap-2.5">
               <span className="text-2xl font-semibold text-slate-50 font-mono-tabular">
                 {testC ? `${testC.directionalAccuracy.toFixed(1)}%` : '--'}
@@ -224,13 +224,13 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
               </span>
             </div>
             <p className="text-xs text-slate-400 font-mono-tabular">
-              Gamma 準確率：{testG ? `${testG.directionalAccuracy.toFixed(1)}%` : '--'} · RMSE 差{' '}
+              未分群對照準確率：{testG ? `${testG.directionalAccuracy.toFixed(1)}%` : '--'} · RMSE 差{' '}
               {h1Test ? `${h1Test.rmseReduction >= 0 ? '-' : '+'}${Math.abs(h1Test.rmseReduction).toFixed(3)}%` : '--'}
             </p>
           </div>
 
           <div className="space-y-1.5 sm:border-l sm:border-slate-800/80 sm:pl-6">
-            <p className="text-xs text-slate-400">近期保留集累積報酬（1～{kCount} 號 vs Gamma）</p>
+            <p className="text-xs text-slate-400">近期保留集累積報酬（分群模型 vs. 未分群對照）</p>
             <div className="flex items-baseline gap-2.5">
               <span className="text-2xl font-semibold text-amber-400 font-mono-tabular">
                 {resC ? `${resC.cumulativeReturnPct >= 0 ? '+' : ''}${resC.cumulativeReturnPct.toFixed(1)}%` : '--'}
@@ -245,7 +245,7 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
               </span>
             </div>
             <p className="text-xs text-slate-400 font-mono-tabular">
-              Gamma 保留報酬：{resG ? `${resG.cumulativeReturnPct >= 0 ? '+' : ''}${resG.cumulativeReturnPct.toFixed(1)}%` : '--'}
+              未分群對照保留報酬：{resG ? `${resG.cumulativeReturnPct >= 0 ? '+' : ''}${resG.cumulativeReturnPct.toFixed(1)}%` : '--'}
             </p>
           </div>
         </div>
@@ -256,11 +256,11 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
         <div className="px-6 py-4 border-b border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-semibold text-slate-100">
-              各聚落 H₁ 檢定明細：1～{kCount} 號分群模型 vs. 全市場對照組 Gamma
+              各群組 H₁ 檢定明細：分群獨立訓練模型（群組 1～{kCount} 模型）vs. 未分群之對照模型
             </h2>
             <p className="text-xs text-slate-400 mt-0.5 font-mono-tabular">
               {experiment
-                ? `因子 A：${activeAlgo.label} (K=${kCount}) · 因子 C：${activeArch.shortName} · 斜線前為分群模型，後為 Gamma`
+                ? `因子 A：${activeAlgo.label} (K=${kCount}) · 因子 C：${activeArch.shortName} · 斜線前為分群獨立訓練模型，後為未分群之對照模型`
                 : '正在載入真實五年期序列實驗結果...'}
             </p>
           </div>
@@ -276,12 +276,12 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-800/90 bg-[#0D131F] text-[11px] font-medium text-slate-400">
-                <th className="py-3 px-4 whitespace-nowrap">聚落模型（{activeAlgo.label}）</th>
-                <th className="py-3 px-3 text-right whitespace-nowrap">檔數</th>
+                <th className="py-3 px-4 whitespace-nowrap">群組模型（{activeAlgo.label}）</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">個股數</th>
                 <th className="py-3 px-3 text-right whitespace-nowrap">波動 / 動能</th>
-                <th className="py-3 px-3 text-right whitespace-nowrap">測試夏普 (C / G)</th>
-                <th className="py-3 px-3 text-right whitespace-nowrap">測試報酬 (C / G)</th>
-                <th className="py-3 px-3 text-right whitespace-nowrap">保留夏普 (C / G)</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">測試夏普 (分群 / 未分群)</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">測試報酬 (分群 / 未分群)</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">保留夏普 (分群 / 未分群)</th>
                 <th className="py-3 px-3 text-center whitespace-nowrap">測試集 H₁ 判決</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">檢視</th>
               </tr>

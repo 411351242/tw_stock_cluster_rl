@@ -88,7 +88,7 @@ export const CrossFactorMatrixSection: React.FC<CrossFactorMatrixSectionProps> =
         return {
           val: cell.clusterTestSharpe,
           display: cell.clusterTestSharpe.toFixed(2),
-          sub: `Gamma ${cell.gammaTestSharpe.toFixed(2)}`,
+          sub: `未分群對照 ${cell.gammaTestSharpe.toFixed(2)}`,
           positiveIsGood: cell.clusterTestSharpe >= 0,
         };
       case 'alpha_sharpe':
@@ -116,14 +116,14 @@ export const CrossFactorMatrixSection: React.FC<CrossFactorMatrixSectionProps> =
         return {
           val: cell.clusterTestDirAcc,
           display: `${cell.clusterTestDirAcc.toFixed(1)}%`,
-          sub: `Gamma ${cell.gammaTestDirAcc.toFixed(1)}%`,
+          sub: `未分群對照 ${cell.gammaTestDirAcc.toFixed(1)}%`,
           positiveIsGood: cell.clusterTestDirAcc >= cell.gammaTestDirAcc,
         };
       case 'rmse':
         return {
           val: -cell.clusterTestRmse,
           display: `${cell.clusterTestRmse.toFixed(3)}%`,
-          sub: `Gamma ${cell.gammaTestRmse.toFixed(3)}%`,
+          sub: `未分群對照 ${cell.gammaTestRmse.toFixed(3)}%`,
           positiveIsGood: cell.clusterTestRmse <= cell.gammaTestRmse,
         };
     }
@@ -136,13 +136,13 @@ export const CrossFactorMatrixSection: React.FC<CrossFactorMatrixSectionProps> =
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1 max-w-3xl">
             <p className="text-xs font-medium text-sky-400">
-              06. 三因子實證交叉檢定：鎖定因子 A × 對照因子 B (H₁) × 交叉因子 C (4 RL 架構)
+              07. 三因子實證交叉檢定與 ANOVA：鎖定因子 A × 對照因子 B (H₁) × 交叉因子 C (4 RL 架構)
             </p>
             <h2 className="text-lg font-semibold text-slate-50">
-              4 種強化學習架構 × K 聚落實證矩陣（評估不同聚落之架構適配與 H₁ 超額勝差）
+              4 種強化學習架構 × K 群組實證矩陣（評估不同群組之架構適配與 H₁ 分群超額效益 Δ）
             </h2>
             <p className="text-xs text-slate-400 font-mono-tabular">
-              因子 A（鎖定）：{CLUSTERING_ALGORITHMS[clusteringConfig.algorithm].label} · K={clusteringConfig.k} · 動能 {clusteringConfig.momentumWindowDays}D ｜ 同步實測因子 C 四架構並計算 H₁ = 分群 − Gamma
+              因子 A（鎖定）：{CLUSTERING_ALGORITHMS[clusteringConfig.algorithm].label} · K={clusteringConfig.k} · 動能 {clusteringConfig.momentumWindowDays}D ｜ 同步實測因子 C 四架構並計算 H₁ = 分群獨立訓練模型 − 未分群之對照模型
             </p>
           </div>
 
@@ -236,7 +236,7 @@ export const CrossFactorMatrixSection: React.FC<CrossFactorMatrixSectionProps> =
           {/* Two-Way ANOVA / Interaction KPI Strip */}
           <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
             <div className="border border-slate-800/90 bg-[#111827] rounded-lg p-4 space-y-1">
-              <div className="text-[11px] text-slate-400">全矩陣平均 H₁ 超額夏普 (分群 − Gamma)</div>
+              <div className="text-[11px] text-slate-400">全矩陣平均分群超額效益 ΔSharpe</div>
               <div
                 className={`text-2xl font-semibold font-mono-tabular ${
                   matrix.interactionStats.avgClusteringAlpha >= 0 ? 'text-sky-400' : 'text-rose-400'
@@ -251,12 +251,12 @@ export const CrossFactorMatrixSection: React.FC<CrossFactorMatrixSectionProps> =
             </div>
 
             <div className="border border-slate-800/90 bg-[#111827] rounded-lg p-4 space-y-1">
-              <div className="text-[11px] text-slate-400">聚落間夏普極差 (Cluster Spread)</div>
+              <div className="text-[11px] text-slate-400">群組間夏普極差 (Cluster Spread)</div>
               <div className="text-2xl font-semibold font-mono-tabular text-slate-100">
                 {matrix.interactionStats.clusterMainEffectRange.toFixed(2)}
               </div>
               <div className="text-[11px] text-slate-400">
-                不同行為聚落間的夏普變異幅度
+                不同行為群組間的夏普變異幅度
               </div>
             </div>
 
@@ -271,7 +271,7 @@ export const CrossFactorMatrixSection: React.FC<CrossFactorMatrixSectionProps> =
             </div>
 
             <div className="border border-slate-800/90 bg-[#111827] rounded-lg p-4 space-y-1">
-              <div className="text-[11px] text-slate-400">最佳聚落 × 架構配對與交互增益</div>
+              <div className="text-[11px] text-slate-400">最佳群組 × 架構配對與交互增益</div>
               <div className="text-lg font-semibold text-emerald-400">
                 {matrix.interactionStats.bestPairClusterName} × {matrix.interactionStats.bestPairArchName}
               </div>
@@ -297,7 +297,7 @@ export const CrossFactorMatrixSection: React.FC<CrossFactorMatrixSectionProps> =
               <div className="flex flex-wrap items-center gap-1 p-1 bg-[#090D16] border border-slate-800 rounded-md">
                 {(
                   [
-                    { id: 'alpha_sharpe', label: '超額夏普 Alpha' },
+                    { id: 'alpha_sharpe', label: '分群超額效益 ΔSharpe' },
                     { id: 'sharpe', label: '測試集夏普' },
                     { id: 'test_return', label: '測試集報酬' },
                     { id: 'reserve_return', label: '保留集報酬' },
@@ -325,7 +325,7 @@ export const CrossFactorMatrixSection: React.FC<CrossFactorMatrixSectionProps> =
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-800 bg-[#0D131F] text-xs text-slate-300">
-                    <th className="py-3 px-4">聚落分群模型</th>
+                    <th className="py-3 px-4">分群獨立訓練模型</th>
                     {ARCH_ORDER.map((archId) => (
                       <th key={archId} className="py-3 px-3 text-right whitespace-nowrap">
                         <div>{RL_ARCHITECTURES[archId].shortName}</div>
@@ -397,7 +397,7 @@ export const CrossFactorMatrixSection: React.FC<CrossFactorMatrixSectionProps> =
                   {/* Overall Weighted Row */}
                   <tr className="bg-[#0D131F] border-t-2 border-slate-700 font-semibold">
                     <td className="py-3 px-4 font-sans text-slate-100">
-                      全市場加權總體對比（1～{clusteringConfig.k} 號 vs. Gamma）
+                      全市場加權總體對比（群組 1～{clusteringConfig.k} 模型 vs. 未分群之對照模型）
                     </td>
                     {ARCH_ORDER.map((archId) => {
                       const sum = matrix.archSummaries.find((s) => s.rlArchitecture === archId);
@@ -412,7 +412,7 @@ export const CrossFactorMatrixSection: React.FC<CrossFactorMatrixSectionProps> =
                             </span>
                           </div>
                           <div className="text-[10px] text-slate-400 mt-0.5">
-                            α {alphaS >= 0 ? '+' : ''}
+                            ΔSharpe {alphaS >= 0 ? '+' : ''}
                             {alphaS.toFixed(2)} · 勝群 {sum.clusterWinCount}/{clusteringConfig.k}
                           </div>
                         </td>
@@ -429,16 +429,16 @@ export const CrossFactorMatrixSection: React.FC<CrossFactorMatrixSectionProps> =
             <div className="lg:col-span-7 border border-slate-800/90 bg-[#111827] rounded-lg overflow-hidden">
               <div className="px-5 py-3.5 border-b border-slate-800/80">
                 <h3 className="text-sm font-semibold text-slate-100">
-                  各聚落最適強化學習架構配對結論（Regime × Architecture Fit）
+                  各群組最適強化學習架構配對結論（Regime × Architecture Fit）
                 </h3>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-slate-800 bg-[#0D131F] text-[11px] text-slate-400">
-                      <th className="py-2.5 px-4">聚落</th>
+                      <th className="py-2.5 px-4">群組</th>
                       <th className="py-2.5 px-3">最適 RL 架構</th>
-                      <th className="py-2.5 px-3 text-right">最高夏普 (Gamma)</th>
+                      <th className="py-2.5 px-3 text-right">最高夏普 (分群 / 未分群)</th>
                       <th className="py-2.5 px-3 text-right">跨架構極差</th>
                       <th className="py-2.5 px-4 text-right">專論</th>
                     </tr>
@@ -497,11 +497,11 @@ export const CrossFactorMatrixSection: React.FC<CrossFactorMatrixSectionProps> =
                     </div>
                     <div className="grid grid-cols-3 gap-2 text-[11px] font-mono-tabular text-slate-300">
                       <div>
-                        <span className="text-slate-500 block">測試夏普 C/G</span>
+                        <span className="text-slate-500 block">測試夏普 (分群/未分群)</span>
                         {s.overallClusterTestSharpe.toFixed(2)} / {s.overallGammaTestSharpe.toFixed(2)}
                       </div>
                       <div>
-                        <span className="text-slate-500 block">保留報酬 C/G</span>
+                        <span className="text-slate-500 block">保留報酬 (分群/未分群)</span>
                         {s.overallClusterReserveReturnPct.toFixed(1)}% /{' '}
                         {s.overallGammaReserveReturnPct.toFixed(1)}%
                       </div>

@@ -110,21 +110,21 @@ function buildClusterMonograph(
   let coreTakeaway = '';
   if (h1Test.status === 'supported') {
     coreTakeaway = primaryDriver
-      ? `聚落邊界濃縮有效訊號，強化「${primaryDriver.label}」權重使測試夏普領先 ${h1Test.sharpeDelta >= 0 ? '+' : ''}${h1Test.sharpeDelta.toFixed(2)}。`
-      : `專一聚落模型有效隔離跨產業雜訊，測試期風險調整後績效全面優於 Gamma。`;
+      ? `群組邊界濃縮有效訊號，強化「${primaryDriver.label}」權重使測試夏普領先 ${h1Test.sharpeDelta >= 0 ? '+' : ''}${h1Test.sharpeDelta.toFixed(2)}。`
+      : `分群獨立訓練模型有效隔離跨產業雜訊，測試期風險調整後績效全面優於未分群之對照模型。`;
   } else if (h1Test.status === 'rejected') {
     coreTakeaway =
       boundaryCount > Math.max(3, Math.floor(c.memberCount * 0.25))
-        ? `低邊界樣本偏多（${boundaryCount} 檔 Margin < 0.35），使全市場 Gamma 跨群共享樣本更具泛化優勢。`
-        : `測試期盤勢結構轉換使精簡樣本對極端波動較敏感，全域 Gamma 於此群集佔優。`;
+        ? `低邊界樣本偏多（${boundaryCount} 檔 Margin < 0.35），使未分群之對照模型跨群共享樣本更具泛化優勢。`
+        : `測試期盤勢結構轉換使精簡樣本對極端波動較敏感，未分群之對照模型於此群組佔優。`;
   } else {
-    coreTakeaway = `分群模型與 Gamma 各有勝負（ΔSharpe ${h1Test.sharpeDelta >= 0 ? '+' : ''}${h1Test.sharpeDelta.toFixed(2)}、ΔReturn ${h1Test.returnDelta >= 0 ? '+' : ''}${h1Test.returnDelta.toFixed(2)}%），宜跨因子交叉檢定。`;
+    coreTakeaway = `分群獨立訓練模型與未分群之對照模型各有勝負（ΔSharpe ${h1Test.sharpeDelta >= 0 ? '+' : ''}${h1Test.sharpeDelta.toFixed(2)}、ΔReturn ${h1Test.returnDelta >= 0 ? '+' : ''}${h1Test.returnDelta.toFixed(2)}%），宜跨因子交叉檢定。`;
   }
 
   const riskNote =
     c.centroid.annualVolPct > 35
-      ? `高波動聚落（年化 ${c.centroid.annualVolPct.toFixed(1)}% · 低邊界 ${boundaryCount} 檔），交易摩擦（${exp.config.txCostBps} bps）升溫時易放大換手回撤。`
-      : `中低波動聚落（年化 ${c.centroid.annualVolPct.toFixed(1)}%），主要風險為宏觀利率與產業輪動導致測試／保留期狀態轉移偏移。`;
+      ? `高波動群組（年化 ${c.centroid.annualVolPct.toFixed(1)}% · 低邊界 ${boundaryCount} 檔），交易摩擦（${exp.config.txCostBps} bps）升溫時易放大換手回撤。`
+      : `中低波動群組（年化 ${c.centroid.annualVolPct.toFixed(1)}%），主要風險為宏觀利率與產業輪動導致測試／保留期狀態轉移偏移。`;
 
   return {
     h1Test,
@@ -255,10 +255,10 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 pb-4 border-b border-slate-800/80">
           <div>
             <h2 className="text-base font-semibold text-slate-100">
-              08. 分群深度歸納與研究專論（含文獻引文）
+              09. 群組深度歸納與研究專論（含文獻引文）
             </h2>
             <p className="text-xs text-slate-400 mt-0.5 font-mono-tabular">
-              1～{k} 號聚落三因子實證彙整：因子 A 聚落邊界 · 因子 B（H₁：分群 vs. Gamma 權重歸因） · 因子 C（{activeArch.shortName} 及四架構穩健性）
+              群組 1～{k} 三因子實證彙整：因子 A 群組邊界 · 因子 B（H₁：分群獨立訓練模型 vs. 未分群之對照模型） · 因子 C（{activeArch.shortName} 及四架構穩健性）
             </p>
           </div>
 
@@ -273,7 +273,7 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
               }`}
             >
               <Layers className="w-3.5 h-3.5" />
-              {expandAllMonograph ? '切換為單一聚落深研視圖' : `展開全部 1～${k} 群完整專論總覽`}
+              {expandAllMonograph ? '切換為單一群組深研視圖' : `展開全部群組 1～${k} 完整專論總覽`}
             </button>
 
             {selectedCluster && (
@@ -321,7 +321,7 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
                 className="w-2 h-2 rounded-xs shrink-0"
                 style={{ backgroundColor: c.color }}
               />
-              {c.modelName} · {c.label.replace(/^聚落 \d+（|）$/g, '')} ({c.memberCount} 檔)
+              {c.modelName} · {c.label.replace(/^(?:聚落|群組) \d+（|）$/g, '')} ({c.memberCount} 檔)
             </button>
           ))}
         </div>
@@ -382,7 +382,7 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
                       <span aria-hidden="true">·</span>
                       <span>因子 A: {synth.algoLabel}</span>
                       <span aria-hidden="true">·</span>
-                      <span>{cluster.memberCount} 檔合格標的</span>
+                      <span>{cluster.memberCount} 檔合格個股</span>
                       {synth.silhouetteScore !== null && (
                         <>
                           <span aria-hidden="true">·</span>
@@ -473,7 +473,7 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
                     <div className="space-y-2.5">
                       <div className="flex items-center justify-between">
                         <h4 className="text-xs font-semibold tracking-wider text-sky-400 uppercase">
-                          因子 A｜聚落幾何與訓練期邊界
+                          因子 A｜群組幾何與訓練期邊界
                         </h4>
                         <span className="text-[11px] text-slate-500 font-mono-tabular">
                           {experiment.splitBoundaries.trainStart} ~ {experiment.splitBoundaries.trainEnd}（{experiment.splitBoundaries.trainDays} 日）
@@ -528,7 +528,7 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
                     <div className="space-y-2.5 pt-4 border-t border-slate-800/70">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h4 className="text-xs font-semibold tracking-wider text-sky-400 uppercase">
-                          因子 B｜策略權重歸因（{cluster.modelName} vs. Gamma）
+                          因子 B｜策略權重歸因（{cluster.modelName} vs. 未分群之對照模型）
                         </h4>
                         {synth.modelPolicy && synth.gammaPolicy && (
                           <span className="text-[11px] text-slate-400 font-mono-tabular">
@@ -538,7 +538,7 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
                               {synth.modelPolicy.avgActionFreqPct.cash.toFixed(0)}/
                               {synth.modelPolicy.avgActionFreqPct.defensive.toFixed(0)}%
                             </span>{' '}
-                            vs. Gamma{' '}
+                            vs. 未分群對照{' '}
                             <span className="text-amber-400">
                               {synth.gammaPolicy.avgActionFreqPct.long.toFixed(0)}/
                               {synth.gammaPolicy.avgActionFreqPct.cash.toFixed(0)}/
@@ -557,7 +557,7 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
                                 <th className="py-2 px-3 font-medium text-right">
                                   {cluster.modelName} 作多權重
                                 </th>
-                                <th className="py-2 px-3 font-medium text-right">Gamma 作多權重</th>
+                                <th className="py-2 px-3 font-medium text-right">未分群對照作多權重</th>
                                 <th className="py-2 px-3 font-medium text-right">專業化差值 Δ</th>
                               </tr>
                             </thead>
@@ -616,8 +616,8 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
                               <tr>
                                 <th className="py-2 px-3 font-medium">RL 架構</th>
                                 <th className="py-2 px-3 font-medium text-right">分群夏普</th>
-                                <th className="py-2 px-3 font-medium text-right">Gamma 夏普</th>
-                                <th className="py-2 px-3 font-medium text-right">H₁ 夏普差 Δ</th>
+                                <th className="py-2 px-3 font-medium text-right">未分群夏普</th>
+                                <th className="py-2 px-3 font-medium text-right">分群超額效益 ΔSharpe</th>
                                 <th className="py-2 px-3 font-medium text-right">測試累積報酬</th>
                               </tr>
                             </thead>
@@ -666,7 +666,7 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
                       ) : (
                         <div className="p-3 bg-[#090D16] border border-slate-800 rounded-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                           <span className="text-xs text-slate-400">
-                            尚未執行「4 架構 × {k} 聚落」交叉矩陣（鎖定因子 A 檢驗因子 B × 因子 C）。
+                            尚未執行「4 架構 × {k} 群組」交叉矩陣（鎖定因子 A 檢驗因子 B × 因子 C）。
                           </span>
                           {onNavigateToCrossMatrix && (
                             <button
@@ -674,7 +674,7 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
                               onClick={onNavigateToCrossMatrix}
                               className="px-3 py-1.5 text-xs font-medium bg-[#161F30] text-sky-400 border border-slate-700 rounded hover:border-sky-500 inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                             >
-                              前往 06. 架構交叉因子分析
+                              前往 07. 跨架構交叉矩陣與 ANOVA
                               <ArrowRight className="w-3.5 h-3.5" />
                             </button>
                           )}
@@ -727,7 +727,7 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
                                 {cluster.modelName}
                               </th>
                               <th className="py-2 px-2.5 font-medium text-right text-amber-400">
-                                Gamma
+                                未分群對照
                               </th>
                               <th className="py-2 px-2.5 font-medium text-right">Δ (H₁)</th>
                             </tr>
@@ -940,7 +940,7 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
         </div>
       ) : (
         <div className="py-12 border border-slate-800/90 bg-[#111827] rounded-lg text-center text-xs text-slate-400">
-          正在載入真實五年期訓練聚落專論...
+          正在載入真實五年期訓練群組專論...
         </div>
       )}
 

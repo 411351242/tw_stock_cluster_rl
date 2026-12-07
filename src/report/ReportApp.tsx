@@ -36,37 +36,39 @@ import {
   ReadOnlySpectrumExplorer,
 } from './ReadOnlyViews';
 import type { ExportedReportSnapshot } from './types';
+import { WorkflowStepper } from '../components/WorkflowStepper';
 
 export type ReportTab =
-  | 'overview'
+  | 'data-pipeline'
   | 'clustering-diag'
   | 'clustering'
   | 'rl-lab'
   | 'attribution'
-  | 'cross-matrix'
   | 'backtest'
-  | 'nlp-citations'
-  | 'data-pipeline';
+  | 'cross-matrix'
+  | 'overview'
+  | 'nlp-citations';
 
 const NAV_ITEMS: Array<{
   id: ReportTab;
+  index: string;
   label: string;
   shortTitle: string;
   icon: React.FC<{ className?: string }>;
 }> = [
-  { id: 'overview', label: '01. 研究總覽與假說', shortTitle: '研究總覽與假說', icon: FileText },
-  { id: 'clustering-diag', label: '02. 分群實驗與診斷', shortTitle: '分群實驗與診斷', icon: Sliders },
-  { id: 'clustering', label: '03. 全市場分群光譜', shortTitle: '全市場分群光譜', icon: Layers },
-  { id: 'rl-lab', label: '04. 強化學習實驗室', shortTitle: '強化學習實驗室', icon: Cpu },
-  { id: 'attribution', label: '05. 模型決策歸因', shortTitle: '模型決策歸因', icon: GitBranch },
-  { id: 'cross-matrix', label: '06. 架構交叉因子分析', shortTitle: '架構交叉因子分析', icon: Grid },
-  { id: 'backtest', label: '07. 基準對比與回測', shortTitle: '基準對比與回測', icon: BarChart3 },
-  { id: 'nlp-citations', label: '08. 分群深度歸納與文獻', shortTitle: '分群深度歸納與文獻', icon: BookOpen },
-  { id: 'data-pipeline', label: '09. 原始與處理資料集', shortTitle: '原始與處理資料集', icon: Database },
+  { id: 'data-pipeline', index: '01', label: '01. 資料管線與時序切分', shortTitle: '資料管線與時序切分', icon: Database },
+  { id: 'clustering-diag', index: '02', label: '02. 分群實驗與診斷', shortTitle: '分群實驗與診斷', icon: Sliders },
+  { id: 'clustering', index: '03', label: '03. 全市場分群光譜', shortTitle: '全市場分群光譜', icon: Layers },
+  { id: 'rl-lab', index: '04', label: '04. 強化學習實驗室', shortTitle: '強化學習實驗室', icon: Cpu },
+  { id: 'attribution', index: '05', label: '05. 模型決策歸因', shortTitle: '模型決策歸因', icon: GitBranch },
+  { id: 'backtest', index: '06', label: '06. 基準對比與回測', shortTitle: '基準對比與回測', icon: BarChart3 },
+  { id: 'cross-matrix', index: '07', label: '07. 跨架構交叉矩陣與 ANOVA', shortTitle: '跨架構交叉矩陣', icon: Grid },
+  { id: 'overview', index: '08', label: '08. 研究假說總覽與總結', shortTitle: '研究假說總覽', icon: FileText },
+  { id: 'nlp-citations', index: '09', label: '09. 群組深度歸納與文獻', shortTitle: '群組深度歸納與文獻', icon: BookOpen },
 ];
 
 export default function ReportApp() {
-  const [activeTab, setActiveTab] = useState<ReportTab>('overview');
+  const [activeTab, setActiveTab] = useState<ReportTab>('data-pipeline');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<ExportedReportSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -99,6 +101,9 @@ export default function ReportApp() {
       setExplorerClusterFilter(clusterId);
     }
     setActiveTab(targetTab);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   };
 
   const handleExportMarkdown = () => {
@@ -110,18 +115,19 @@ export default function ReportApp() {
     const h1Test = evaluateH1Verdict(experiment.overallClusterRLTest, experiment.overallGammaTest);
     const h1Reserve = evaluateH1Verdict(experiment.overallClusterRLReserve, experiment.overallGammaReserve);
     const lines: string[] = [
-      `# TW-ClusterRL 三因子實證研究報告（唯讀快照：分群方法 × 有無分群 H₁ × RL 架構）`,
+      `# TW-ClusterRL 三因子實證研究報告（唯讀快照：因子 A 分群方法 × 因子 B 有無分群策略 H₁ × 因子 C 強化學習架構）`,
       ``,
       `- 資料基準日：${tradeDate}（快照匯出時間：${snapshot.exportedAt.slice(0, 10)}）`,
-      `- 因子 A（分群設定）：K=${kCount} · ${algoMeta.label} · ${experiment.config.clustering.distanceMetric}`,
-      `- 因子 C（控制 RL 架構）：${archName}`,
-      `- 上市櫃總清單：${universe.meta.totalCount} 檔 · 五年期合格樣本：${experiment.eligibleStockCount} 檔`,
-      `- 測試集 H₁ 判決：**${h1Test.label}**｜夏普 **${experiment.overallClusterRLTest.sharpeRatio.toFixed(2)}** vs. Gamma **${experiment.overallGammaTest.sharpeRatio.toFixed(2)}**（Δ ${h1Test.sharpeDelta >= 0 ? '+' : ''}${h1Test.sharpeDelta.toFixed(2)}）`,
-      `- 保留集 H₁ 判決：**${h1Reserve.label}**｜報酬 **${experiment.overallClusterRLReserve.cumulativeReturnPct.toFixed(2)}%** vs. Gamma **${experiment.overallGammaReserve.cumulativeReturnPct.toFixed(2)}%**`,
+      `- 因子 A（分群方法）：K=${kCount} 群組 · ${algoMeta.label} · ${experiment.config.clustering.distanceMetric}`,
+      `- 因子 B（有無分群策略 H₁）：分群獨立訓練模型（群組 1～${kCount} 模型）vs. 未分群之對照模型`,
+      `- 因子 C（控制強化學習架構）：${archName}`,
+      `- 上市櫃個股總清單：${universe.meta.totalCount} 檔個股 · 五年期合格樣本：${experiment.eligibleStockCount} 檔個股`,
+      `- 測試集 H₁ 判決：**${h1Test.label}**｜夏普 **${experiment.overallClusterRLTest.sharpeRatio.toFixed(2)}** vs. 未分群之對照模型 **${experiment.overallGammaTest.sharpeRatio.toFixed(2)}**（Δ ${h1Test.sharpeDelta >= 0 ? '+' : ''}${h1Test.sharpeDelta.toFixed(2)}）`,
+      `- 保留集 H₁ 判決：**${h1Reserve.label}**｜報酬 **${experiment.overallClusterRLReserve.cumulativeReturnPct.toFixed(2)}%** vs. 未分群之對照模型 **${experiment.overallGammaReserve.cumulativeReturnPct.toFixed(2)}%**`,
       ``,
     ];
     if (crossMatrix) {
-      lines.push(`## 四、交叉因子平均 H₁ 超額夏普：${crossMatrix.interactionStats.avgClusteringAlpha >= 0 ? '+' : ''}${crossMatrix.interactionStats.avgClusteringAlpha.toFixed(2)}`);
+      lines.push(`## 四、交叉因子平均分群超額效益 ΔSharpe：${crossMatrix.interactionStats.avgClusteringAlpha >= 0 ? '+' : ''}${crossMatrix.interactionStats.avgClusteringAlpha.toFixed(2)}`);
       lines.push(``);
     }
     const anovaReport =
@@ -289,14 +295,12 @@ export default function ReportApp() {
             </div>
           ) : (
             <>
-              {activeTab === 'overview' && (
-                <OverviewSection
+              {activeTab === 'data-pipeline' && (
+                <ReadOnlyDataPipeline
                   universe={snapshot.universe}
                   experiment={snapshot.experiment}
                   syncStatus={snapshot.syncStatus}
-                  loading={false}
-                  trainingBusy={false}
-                  onSelectClusterAndNavigate={handleSelectClusterAndNavigate}
+                  availableSeriesCodes={snapshot.availableSeriesCodes}
                 />
               )}
 
@@ -331,6 +335,14 @@ export default function ReportApp() {
                 />
               )}
 
+              {activeTab === 'backtest' && (
+                <BacktestComparison
+                  experiment={snapshot.experiment}
+                  selectedClusterId={activeClusterId}
+                  onSelectClusterId={setActiveClusterId}
+                />
+              )}
+
               {activeTab === 'cross-matrix' && (
                 <ReadOnlyCrossFactorMatrix
                   matrix={snapshot.crossMatrix}
@@ -339,11 +351,14 @@ export default function ReportApp() {
                 />
               )}
 
-              {activeTab === 'backtest' && (
-                <BacktestComparison
+              {activeTab === 'overview' && (
+                <OverviewSection
+                  universe={snapshot.universe}
                   experiment={snapshot.experiment}
-                  selectedClusterId={activeClusterId}
-                  onSelectClusterId={setActiveClusterId}
+                  syncStatus={snapshot.syncStatus}
+                  loading={false}
+                  trainingBusy={false}
+                  onSelectClusterAndNavigate={handleSelectClusterAndNavigate}
                 />
               )}
 
@@ -355,17 +370,14 @@ export default function ReportApp() {
                   onSelectClusterId={setActiveClusterId}
                 />
               )}
-
-              {activeTab === 'data-pipeline' && (
-                <ReadOnlyDataPipeline
-                  universe={snapshot.universe}
-                  experiment={snapshot.experiment}
-                  syncStatus={snapshot.syncStatus}
-                  availableSeriesCodes={snapshot.availableSeriesCodes}
-                />
-              )}
             </>
           )}
+
+          <WorkflowStepper
+            items={NAV_ITEMS}
+            activeId={activeTab}
+            onSelect={setActiveTab}
+          />
         </main>
       </div>
     </div>

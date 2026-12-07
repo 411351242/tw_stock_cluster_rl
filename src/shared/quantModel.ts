@@ -307,7 +307,7 @@ export const CLUSTER_FEATURE_META: Array<{
     key: 'annualVol',
     label: '訓練期年化波動率',
     unit: '%',
-    description: '衡量訓練區間日報酬之年化離散程度，區分防禦與高波標的。',
+    description: '衡量訓練區間日報酬之年化離散程度，區分防禦與高波個股。',
   },
   {
     key: 'momentum',
@@ -353,7 +353,7 @@ export const CLUSTERING_ALGORITHMS: Record<
   KMEANS_PLUS_PLUS: {
     id: 'KMEANS_PLUS_PLUS',
     label: 'K-Means++ 遠距分散',
-    summary: '採用 D² 加權最遠距離逐一挑選初始群心，提升極端族群識別度。',
+    summary: '採用 D² 加權最遠距離逐一挑選初始群心，提升極端群組識別度。',
   },
   SPHERICAL_COSINE: {
     id: 'SPHERICAL_COSINE',
@@ -798,6 +798,14 @@ export interface H1VerdictResult {
   rmseReduction: number;
 }
 
+export function formatGroupModelName(clusterId: number): string {
+  return `群組 ${clusterId + 1} 模型`;
+}
+
+export function formatGroupLabel(clusterId: number): string {
+  return `群組 ${clusterId + 1}`;
+}
+
 export function evaluateH1Verdict(
   clusterMetrics: ModelEvalMetrics,
   gammaMetrics: ModelEvalMetrics
@@ -813,12 +821,12 @@ export function evaluateH1Verdict(
 
   if (sharpeDelta > 0 && returnDelta >= 0) {
     status = 'supported';
-    label = 'H₁ 成立（先分群勝過 Gamma）';
+    label = 'H₁ 成立（分群獨立訓練模型優於未分群之對照模型）';
     shortLabel = 'H₁ 成立';
   } else if (sharpeDelta <= 0 && returnDelta < 0) {
     status = 'rejected';
-    label = 'H₁ 未成立（全域 Gamma 佔優）';
-    shortLabel = 'Gamma 佔優';
+    label = 'H₁ 未成立（未分群之對照模型佔優）';
+    shortLabel = '未分群佔優';
   } else if (sharpeDelta >= 0) {
     status = 'mixed';
     label = 'H₁ 部分成立（夏普佔優・報酬落後）';
@@ -843,7 +851,7 @@ export function evaluateH1Verdict(
 export const CLUSTER_PROFILES: ClusterProfile[] = [
   {
     id: 0,
-    shortLabel: '聚落 C1',
+    shortLabel: '群組 1',
     name: '高貝塔半導體與 AI 成長型',
     englishTag: 'High-Beta Semiconductor & AI Leaders',
     color: '#38BDF8',
@@ -857,7 +865,7 @@ export const CLUSTER_PROFILES: ClusterProfile[] = [
     dominantSectors: ['半導體業', '電腦及週邊設備業', '電子零組件業'],
     representativeCodes: ['2330', '2454', '2382', '3231', '3711', '6669', '5274', '3661'],
     rlAlgorithm: '統一實驗架構',
-    rewardFunction: '非對稱回撤懲罰獎勵（分群模型與全域 Gamma 共享同一獎勵函數）',
+    rewardFunction: '非對稱回撤懲罰獎勵（分群獨立訓練模型與未分群之對照模型共享同一獎勵函數）',
     stateFeatures: ['20日動能斜率', '外資連買天數標準化', '費半指數隔夜報酬', '量價背離指標'],
     clusterRL: {
       rmse: 1.84,
@@ -885,7 +893,7 @@ export const CLUSTER_PROFILES: ClusterProfile[] = [
       maxDrawdownPct: -24.5,
     },
     nlpSummary:
-      '本聚落涵蓋台股晶圓代工、IC 設計及 AI 伺服器核心供應鏈，具備高 Beta（1.38）與強跨日動能延續性。未分群全域 RL 模型容易受低波動傳產樣本稀釋梯度而過早獲利了結；分群專屬模型透過專注同質趨勢樣本與費半連動特徵，將方向準確率推升至 64.8%，並顯著壓縮回檔期間的部位暴露。',
+      '本群組涵蓋台股晶圓代工、IC 設計及 AI 伺服器核心供應鏈，具備高 Beta（1.38）與強跨日動能延續性。未分群之對照模型容易受低波動傳產樣本稀釋梯度而過早獲利了結；分群獨立訓練模型透過專注同質趨勢樣本與費半連動特徵，將方向準確率推升至 64.8%，並顯著壓縮回檔期間的部位暴露。',
     behavioralCharacteristics: [
       '報酬分布呈現明顯右尾正偏態，重大法說會前後常伴隨跳空缺口。',
       '與美國費城半導體指數及外資現貨買賣超呈現高度同步性（r > 0.72）。',
@@ -895,7 +903,7 @@ export const CLUSTER_PROFILES: ClusterProfile[] = [
   },
   {
     id: 1,
-    shortLabel: '聚落 C2',
+    shortLabel: '群組 2',
     name: '低波高息金融與電信防禦型',
     englishTag: 'Low-Vol Dividend & Financial Anchors',
     color: '#22C55E',
@@ -937,7 +945,7 @@ export const CLUSTER_PROFILES: ClusterProfile[] = [
       maxDrawdownPct: -9.8,
     },
     nlpSummary:
-      '本聚落主要由官股金控、民營大型金控、電信三雄與民生食品龍頭組成，年化波動率僅 14.2%，價格高度呈現均值回歸（Mean-Reversion）特性。全域未分群模型常套用高頻突破門檻導致頻繁停損磨損；分群專屬模型在相同架構下聚焦低波區間反轉訊號後，在僅 29 個 Epoch 即穩定收斂，最大回撤壓低至 -5.9%。',
+      '本群組主要由官股金控、民營大型金控、電信三雄與民生食品龍頭組成，年化波動率僅 14.2%，價格高度呈現均值回歸（Mean-Reversion）特性。未分群之對照模型常套用高頻突破門檻導致頻繁停損磨損；分群獨立訓練模型在相同架構下聚焦低波區間反轉訊號後，在僅 29 個 Epoch 即穩定收斂，最大回撤壓低至 -5.9%。',
     behavioralCharacteristics: [
       '日內波幅極窄，除權息旺季前後出現穩定的填息與貼息統計規律。',
       '對大盤系統性下殺具備顯著抗跌緩衝（Beta = 0.62），常用於投組尾部避險。',
@@ -947,7 +955,7 @@ export const CLUSTER_PROFILES: ClusterProfile[] = [
   },
   {
     id: 2,
-    shortLabel: '聚落 C3',
+    shortLabel: '群組 3',
     name: '景氣循環航運與重工原物料型',
     englishTag: 'Cyclical Shipping, Steel & Industrials',
     color: '#F59E0B',
@@ -989,7 +997,7 @@ export const CLUSTER_PROFILES: ClusterProfile[] = [
       maxDrawdownPct: -38.7,
     },
     nlpSummary:
-      '航運、重電與傳統塑化鋼鐵股受運價指數、國際原物料報價及政策訂單循環驅動，呈現「長盤整後急拉、見高後陡峭回吐」的結構轉換特徵。未分群模型往往在週期反轉初期仍維持多頭慣性而蒙受重創；分群專屬模型透過同質樣本學習量能突波與回撤懲罰，於高檔量縮背離時果斷轉為現金防禦，將最大回撤從買進持有的 -38.7% 大幅收斂至 -16.2%。',
+      '航運、重電與傳統塑化鋼鐵股受運價指數、國際原物料報價及政策訂單循環驅動，呈現「長盤整後急拉、見高後陡峭回吐」的結構轉換特徵。未分群之對照模型往往在週期反轉初期仍維持多頭慣性而蒙受重創；分群獨立訓練模型透過同質樣本學習量能突波與回撤懲罰，於高檔量縮背離時果斷轉為現金防禦，將最大回撤從買進持有的 -38.7% 大幅收斂至 -16.2%。',
     behavioralCharacteristics: [
       '波動率群聚（Volatility Clustering）現象極強，爆發期週轉率可驟增 4 至 6 倍。',
       '價格與基本面獲利常呈現領先或逆週期背離，技術面量價結構更具即時訊號價值。',
@@ -999,7 +1007,7 @@ export const CLUSTER_PROFILES: ClusterProfile[] = [
   },
   {
     id: 3,
-    shortLabel: '聚落 C4',
+    shortLabel: '群組 4',
     name: '上櫃生技與高波中小型題材型',
     englishTag: 'OTC Biotech & High-Volatility Momentum',
     color: '#F43F5E',
@@ -1041,7 +1049,7 @@ export const CLUSTER_PROFILES: ClusterProfile[] = [
       maxDrawdownPct: -42.1,
     },
     nlpSummary:
-      '本聚落高度集中於 TPEx 上櫃生技新藥、中小型光電與遊戲軟體題材股，年化波動率高達 46.9%，且日內當沖與主力籌碼占比高。全域模型在面對此類高噪訊序列時容易出現過擬合與策略發散（勝率低於 50%）；分群專屬模型在相同架構下聚焦高波突破特徵並嚴守停損門檻，成功把無序題材波動轉化為正期望值波段報酬。',
+      '本群組高度集中於 TPEx 上櫃生技新藥、中小型光電與遊戲軟體題材股，年化波動率高達 46.9%，且日內當沖與主力籌碼占比高。未分群之對照模型在面對此類高噪訊序列時容易出現過擬合與策略發散（勝率低於 50%）；分群獨立訓練模型在相同架構下聚焦高波突破特徵並嚴守停損門檻，成功把無序題材波動轉化為正期望值波段報酬。',
     behavioralCharacteristics: [
       '呈現明顯肥尾效應，漲停與跌停板觸及頻率為全市場最高。',
       '個股走勢常脫離大盤加權指數獨立運行，主要跟隨櫃買（TPEx）風險偏好。',
@@ -1051,7 +1059,7 @@ export const CLUSTER_PROFILES: ClusterProfile[] = [
   },
   {
     id: 4,
-    shortLabel: '聚落 C5',
+    shortLabel: '群組 5',
     name: '穩健網通與工業自動化中堅型',
     englishTag: 'Steady Networking, IPC & Mid-Cap Tech',
     color: '#A78BFA',
@@ -1093,7 +1101,7 @@ export const CLUSTER_PROFILES: ClusterProfile[] = [
       maxDrawdownPct: -19.2,
     },
     nlpSummary:
-      '網通設備、工業電腦（IPC）、電源管理與半導體耗材等中堅企業，波動介於防禦金融與高波半導體之間（24.5%），對投信季底作帳及企業資本支出循環極為敏感。分群後模型能專注學習投信波段建倉節奏，方向準確率提升 8.3 個百分點，展現極佳的風險調整後報酬穩定度。',
+      '網通設備、工業電腦（IPC）、電源管理與半導體耗材等中堅企業，波動介於防禦金融與高波半導體之間（24.5%），對投信季底作帳及企業資本支出循環極為敏感。分群獨立訓練模型能專注學習投信波段建倉節奏，方向準確率提升 8.3 個百分點，展現極佳的風險調整後報酬穩定度。',
     behavioralCharacteristics: [
       '與台股投信法人持股變動具備顯著領先滯後關聯。',
       '波段結構清晰，量縮回測季線常構成高勝率風險回報進場點。',
@@ -1103,7 +1111,7 @@ export const CLUSTER_PROFILES: ClusterProfile[] = [
   },
   {
     id: 5,
-    shortLabel: '聚落 C6',
+    shortLabel: '群組 6',
     name: '低流動性內需與價值潛伏型',
     englishTag: 'Low-Turnover Domestic & Value Niche',
     color: '#94A3B8',
@@ -1145,10 +1153,10 @@ export const CLUSTER_PROFILES: ClusterProfile[] = [
       maxDrawdownPct: -13.5,
     },
     nlpSummary:
-      '本聚落匯集內需通路、營建資產與低週轉率中小傳產股，日均成交量較低且價差衝擊顯著。未分群全域 RL 經常對這類標的發起高頻進出訊號，導致實盤滑價成本侵蝕全部超額報酬；分群專屬模型透過統一架構學習低換手節奏，使實質夏普比率翻倍至 1.49。',
+      '本群組匯集內需通路、營建資產與低週轉率中小傳產股，日均成交量較低且價差衝擊顯著。未分群之對照模型經常對這類個股發起高頻進出訊號，導致實盤滑價成本侵蝕全部超額報酬；分群獨立訓練模型透過統一架構學習低換手節奏，使實質夏普比率翻倍至 1.49。',
     behavioralCharacteristics: [
       '長期處於低量狹幅盤整，突發性放量往往預告入帳認列或資產重估行情。',
-      '傳統高頻動能模型於此聚落表現極差，必須高度仰賴低換手與價值偏離特徵。',
+      '傳統高頻動能模型於此群組表現極差，必須高度仰賴低換手與價值偏離特徵。',
       '對國際總經雜訊脫鉤度高，提供投資組合極佳的分散效益。',
     ],
     riskProfile: '成交量過低導致大部位進出場滑價擴大之流動性風險。',
@@ -1468,7 +1476,7 @@ export function buildBaselineUniverse(tradeDate: string): StockClusterPoint[] {
 }
 
 export const GLOBAL_BENCHMARK_SUMMARY = {
-  totalSampleDesc: '台股上市（TWSE）與上櫃（TPEx）全市場掛牌標的',
+  totalSampleDesc: '台股上市（TWSE）與上櫃（TPEx）全市場個股',
   clusterCount: 6,
   avgSharpeClusterRL: 1.80,
   avgSharpeGlobalRL: 0.88,

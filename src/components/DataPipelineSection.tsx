@@ -300,7 +300,7 @@ export const DataPipelineSection: React.FC<DataPipelineSectionProps> = ({
       <section className="border border-slate-800/90 bg-[#111827] rounded-lg p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <h2 className="text-base font-semibold text-slate-100">
-            09. 原始資料（Raw Data）與經處理資料（Processed Data）管線檢視器
+            01. 原始資料（Raw Data）與經處理資料（Processed Data）管線檢視器
           </h2>
           <p className="text-xs text-slate-400 mt-0.5 font-mono-tabular">
             五年期日線因果序列（TRAIN {trainPct}% / TEST {testPct}% / RESERVE {Math.max(5, 100 - trainPct - testPct)}%）· TWSE + TPEx 當日收盤快照
@@ -683,7 +683,7 @@ export const DataPipelineSection: React.FC<DataPipelineSectionProps> = ({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-800 bg-[#0D131F] text-[11px] font-medium">
-                    <th className="py-2.5 px-4 text-slate-300">標的</th>
+                    <th className="py-2.5 px-4 text-slate-300">個股</th>
                     {viewMode !== 'processed' && (
                       <>
                         <th className="py-2.5 px-3 text-amber-400">[Raw] 來源端點</th>
@@ -696,7 +696,7 @@ export const DataPipelineSection: React.FC<DataPipelineSectionProps> = ({
                       <>
                         <th className="py-2.5 px-3 text-sky-400">[Processed] 產業 / ISO日期</th>
                         <th className="py-2.5 px-3 text-right text-sky-400">[Processed] 漲跌幅</th>
-                        <th className="py-2.5 px-4 text-right text-sky-400">[Processed] 聚落</th>
+                        <th className="py-2.5 px-4 text-right text-sky-400">[Processed] 群組</th>
                       </>
                     )}
                   </tr>
