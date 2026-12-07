@@ -1,3 +1,5 @@
+import type { MultiMetricAnovaReport } from './anovaStats';
+
 export type MarketType = 'TWSE' | 'TPEx';
 
 export interface RawStockPayload {
@@ -599,6 +601,7 @@ export interface CrossFactorMatrixResult {
     bestPairArchName: string;
     bestPairSharpe: number;
   };
+  anova?: MultiMetricAnovaReport;
 }
 
 export interface CrossFactorJobStatus {
@@ -699,6 +702,10 @@ export interface StockVerificationRow {
   reserveClusterReturnPct: number;
   reserveGammaReturnPct: number;
   outperformanceTestPct: number;
+  testClusterSharpe?: number;
+  testGammaSharpe?: number;
+  testClusterRmse?: number;
+  testGammaRmse?: number;
 }
 
 export interface RealExperimentResult {

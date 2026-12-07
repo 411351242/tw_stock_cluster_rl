@@ -33,6 +33,12 @@ import {
   TrainingPassTrace,
 } from '../src/shared/quantModel.ts';
 import {
+  AnovaMetricKey,
+  MultiMetricAnovaReport,
+  StockAnovaObs,
+  computeAnovaMetricTable,
+} from '../src/shared/anovaStats.ts';
+import {
   CachedTickerRecord,
   computeCausalProcessedRows,
   ensurePrioritySeedCached,
@@ -1181,12 +1187,15 @@ function evaluateFrozenAgent(
   metrics: ModelEvalMetrics;
   dates: string[];
   equityCurve: number[];
-  perStock: Map<string, { cumRetPct: number; dirAcc: number; rmsePct: number }>;
+  perStock: Map<string, { cumRetPct: number; dirAcc: number; rmsePct: number; sharpe: number }>;
   actionCounts: [number, number, number];
 } {
   const txRate = txCostBps / 10000;
   const dailyPortfolioRets = new Map<string, number[]>();
-  const perStock = new Map<string, { cumRetPct: number; dirAcc: number; rmsePct: number }>();
+  const perStock = new Map<
+    string,
+    { cumRetPct: number; dirAcc: number; rmsePct: number; sharpe: number }
+  >();
 
   let sqErrSum = 0;
   let absErrSum = 0;
@@ -1208,6 +1217,7 @@ function evaluateFrozenAgent(
     let stockEq = 1.0;
     let stockSqErr = 0;
     let stockDirOk = 0;
+    const stockDailyRets: number[] = [];
 
     for (const t of indices) {
       const phi = standardizeState(extractRawState(allRows[t]), featureMeans, featureStds);
@@ -1235,6 +1245,7 @@ function evaluateFrozenAgent(
       const txPenalty = pos !== prevPos ? txRate : 0;
       const netRet = pos * actualRet - txPenalty;
       stockEq *= 1 + netRet;
+      stockDailyRets.push(netRet);
 
       if (pos !== 0) {
         totalTrades++;
@@ -1248,10 +1259,20 @@ function evaluateFrozenAgent(
       prevPos = pos;
     }
 
+    const sDays = stockDailyRets.length;
+    const sMean = sDays > 0 ? stockDailyRets.reduce((a, b) => a + b, 0) / sDays : 0;
+    const sVar =
+      sDays > 1
+        ? stockDailyRets.reduce((a, b) => a + (b - sMean) ** 2, 0) / (sDays - 1)
+        : 0;
+    const sStd = Math.sqrt(sVar);
+    const sSharpe = sStd > 1e-7 ? (sMean / sStd) * Math.sqrt(252) : 0;
+
     perStock.set(st.rec.code, {
       cumRetPct: Number(((stockEq - 1) * 100).toFixed(2)),
       dirAcc: Number(((stockDirOk / Math.max(1, indices.length)) * 100).toFixed(1)),
       rmsePct: Number(Math.sqrt(stockSqErr / Math.max(1, indices.length)).toFixed(3)),
+      sharpe: Number(sSharpe.toFixed(3)),
     });
   }
 
@@ -1802,6 +1823,10 @@ function trainAndEvaluateSingleArchitecture(
         reserveClusterReturnPct: cr?.cumRetPct ?? 0,
         reserveGammaReturnPct: gr?.cumRetPct ?? 0,
         outperformanceTestPct: Number(((ct?.cumRetPct ?? 0) - (gt?.cumRetPct ?? 0)).toFixed(2)),
+        testClusterSharpe: ct?.sharpe ?? 0,
+        testGammaSharpe: gt?.sharpe ?? 0,
+        testClusterRmse: ct?.rmsePct ?? 0,
+        testGammaRmse: gt?.rmsePct ?? 0,
       });
     }
   }
@@ -2243,6 +2268,12 @@ export async function startCrossFactorMatrixJob(
 
       const cells: CrossFactorCell[] = [];
       const archSummaries: CrossFactorArchSummary[] = [];
+      const obsByMetric: Record<AnovaMetricKey, StockAnovaObs[]> = {
+        sharpe: [],
+        returnPct: [],
+        dirAcc: [],
+        rmsePct: [],
+      };
 
       for (let i = 0; i < VALID_ARCHS.length; i++) {
         const arch = VALID_ARCHS[i];
@@ -2263,6 +2294,37 @@ export async function startCrossFactorMatrixJob(
           featureStds,
           archCfg
         );
+
+        for (const sr of res.stockResults) {
+          obsByMetric.sharpe.push({
+            code: sr.code,
+            clusterId: sr.clusterId,
+            archIdx: i,
+            clusterVal: sr.testClusterSharpe ?? 0,
+            gammaVal: sr.testGammaSharpe ?? 0,
+          });
+          obsByMetric.returnPct.push({
+            code: sr.code,
+            clusterId: sr.clusterId,
+            archIdx: i,
+            clusterVal: sr.testClusterReturnPct,
+            gammaVal: sr.testGammaReturnPct,
+          });
+          obsByMetric.dirAcc.push({
+            code: sr.code,
+            clusterId: sr.clusterId,
+            archIdx: i,
+            clusterVal: sr.testClusterDirAcc,
+            gammaVal: sr.testGammaDirAcc,
+          });
+          obsByMetric.rmsePct.push({
+            code: sr.code,
+            clusterId: sr.clusterId,
+            archIdx: i,
+            clusterVal: sr.testClusterRmse ?? 0,
+            gammaVal: sr.testGammaRmse ?? 0,
+          });
+        }
 
         let winCount = 0;
         for (const c of res.clusters) {
@@ -2373,6 +2435,44 @@ export async function startCrossFactorMatrixJob(
 
       const avgAlpha = cells.reduce((s, x) => s + x.sharpeAlpha, 0) / Math.max(1, cells.length);
 
+      const clustersMeta = bestFitByCluster.map((b) => ({
+        clusterId: b.clusterId,
+        modelName: b.modelName,
+        clusterLabel: b.clusterLabel,
+        color: b.color,
+      }));
+
+      const anova: MultiMetricAnovaReport = {
+        generatedAt: new Date().toISOString(),
+        alphaLevels: [0.01, 0.05, 0.1],
+        metrics: {
+          sharpe: computeAnovaMetricTable({
+            metric: 'sharpe',
+            observations: obsByMetric.sharpe,
+            clustersMeta,
+            archCount: VALID_ARCHS.length,
+          }),
+          returnPct: computeAnovaMetricTable({
+            metric: 'returnPct',
+            observations: obsByMetric.returnPct,
+            clustersMeta,
+            archCount: VALID_ARCHS.length,
+          }),
+          dirAcc: computeAnovaMetricTable({
+            metric: 'dirAcc',
+            observations: obsByMetric.dirAcc,
+            clustersMeta,
+            archCount: VALID_ARCHS.length,
+          }),
+          rmsePct: computeAnovaMetricTable({
+            metric: 'rmsePct',
+            observations: obsByMetric.rmsePct,
+            clustersMeta,
+            archCount: VALID_ARCHS.length,
+          }),
+        },
+      };
+
       const matrixResult: CrossFactorMatrixResult = {
         runId: jobId,
         generatedAt: new Date().toISOString(),
@@ -2397,6 +2497,7 @@ export async function startCrossFactorMatrixJob(
           bestPairArchName: bestPair ? RL_ARCHITECTURES[bestPair.rlArchitecture].shortName : '--',
           bestPairSharpe: bestPair?.clusterTestSharpe ?? 0,
         },
+        anova,
       };
 
       latestCrossMatrix = matrixResult;

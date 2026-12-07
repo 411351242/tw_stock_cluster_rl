@@ -8,6 +8,8 @@ import {
   RL_ARCHITECTURES,
   RealExperimentResult,
 } from '../shared/quantModel';
+import { buildSingleArchAnovaFromStockResults } from '../shared/anovaStats';
+import { AnovaAnalysisPanel } from './AnovaAnalysisPanel';
 
 interface CrossFactorMatrixSectionProps {
   experiment: RealExperimentResult | null;
@@ -47,6 +49,23 @@ export const CrossFactorMatrixSection: React.FC<CrossFactorMatrixSectionProps> =
   const pctDone = crossJob
     ? Math.round((crossJob.completedCount / Math.max(1, crossJob.totalCount)) * 100)
     : 0;
+
+  const fallbackTwoWayAnova = useMemo(() => {
+    if (matrix?.anova || !experiment?.stockResults?.length) return null;
+    return buildSingleArchAnovaFromStockResults({
+      stockResults: experiment.stockResults,
+      clustersMeta: experiment.clusters.map((c) => ({
+        clusterId: c.clusterId,
+        modelName: c.modelName,
+        clusterLabel: c.label,
+        color: c.color,
+      })),
+    });
+  }, [matrix, experiment]);
+
+  const activeAnovaReport = matrix?.anova ?? fallbackTwoWayAnova;
+  const isThreeWayAnova = Boolean(matrix?.anova);
+  const hasLegacyMatrixWithoutAnova = Boolean(matrix && !matrix.anova);
 
   const cellMap = useMemo(() => {
     const map = new Map<string, (typeof matrix extends null ? never : NonNullable<typeof matrix>['cells'][number])>();
@@ -193,15 +212,25 @@ export const CrossFactorMatrixSection: React.FC<CrossFactorMatrixSectionProps> =
       </section>
 
       {!matrix ? (
-        <section className="border border-slate-800/90 bg-[#111827] rounded-lg p-10 text-center space-y-3">
-          <Grid className="w-8 h-8 text-sky-400 mx-auto" />
-          <h3 className="text-base font-semibold text-slate-100">
-            尚未執行 4 種 RL 架構交叉因子實驗
-          </h3>
-          <p className="text-xs text-slate-400 max-w-xl mx-auto font-mono-tabular">
-            鎖定 {experiment?.eligibleStockCount ?? '全體合格'} 檔樣本與因子 A 分群（K={clusteringConfig.k}），依序實測 TD(0)、Double Q、Expected SARSA 與 Actor-Critic PPO 之 H₁ 超額表現。
-          </p>
-        </section>
+        <div className="space-y-6">
+          <section className="border border-slate-800/90 bg-[#111827] rounded-lg p-10 text-center space-y-3">
+            <Grid className="w-8 h-8 text-sky-400 mx-auto" />
+            <h3 className="text-base font-semibold text-slate-100">
+              尚未執行 4 種 RL 架構交叉因子實驗
+            </h3>
+            <p className="text-xs text-slate-400 max-w-xl mx-auto font-mono-tabular">
+              鎖定 {experiment?.eligibleStockCount ?? '全體合格'} 檔樣本與因子 A 分群（K={clusteringConfig.k}），依序實測 TD(0)、Double Q、Expected SARSA 與 Actor-Critic PPO 之 H₁ 超額表現。
+            </p>
+          </section>
+
+          {activeAnovaReport && (
+            <AnovaAnalysisPanel
+              report={activeAnovaReport}
+              isThreeWay={false}
+              hasLegacyMatrixWithoutAnova={false}
+            />
+          )}
+        </div>
       ) : (
         <>
           {/* Two-Way ANOVA / Interaction KPI Strip */}
@@ -486,6 +515,15 @@ export const CrossFactorMatrixSection: React.FC<CrossFactorMatrixSectionProps> =
               </div>
             </div>
           </section>
+
+          {/* Type-III Factorial ANOVA & Per-Cluster H1 Significance Panel */}
+          <AnovaAnalysisPanel
+            report={activeAnovaReport}
+            isThreeWay={isThreeWayAnova}
+            hasLegacyMatrixWithoutAnova={hasLegacyMatrixWithoutAnova}
+            onRerunCrossMatrix={() => onStartCrossMatrix(passesPerArch)}
+            rerunBusy={isRunning}
+          />
         </>
       )}
     </div>

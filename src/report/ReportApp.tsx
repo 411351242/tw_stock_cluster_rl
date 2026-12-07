@@ -18,7 +18,12 @@ import {
   ACADEMIC_CITATIONS,
   CLUSTERING_ALGORITHMS,
   RL_ARCHITECTURES,
+  evaluateH1Verdict,
 } from '../shared/quantModel';
+import {
+  buildSingleArchAnovaFromStockResults,
+  formatAnovaReportMarkdown,
+} from '../shared/anovaStats';
 import { OverviewSection } from '../components/OverviewSection';
 import { BacktestComparison } from '../components/BacktestComparison';
 import {
@@ -102,22 +107,40 @@ export default function ReportApp() {
     const archName = RL_ARCHITECTURES[experiment.config.rlArchitecture].fullName;
     const kCount = experiment.config.clustering.k;
     const algoMeta = CLUSTERING_ALGORITHMS[experiment.config.clustering.algorithm];
+    const h1Test = evaluateH1Verdict(experiment.overallClusterRLTest, experiment.overallGammaTest);
+    const h1Reserve = evaluateH1Verdict(experiment.overallClusterRLReserve, experiment.overallGammaReserve);
     const lines: string[] = [
-      `# 台股五年期歷史分群診斷、1～${kCount} 號模型策略歸因研究報告（唯讀快照）`,
+      `# TW-ClusterRL 三因子實證研究報告（唯讀快照：分群方法 × 有無分群 H₁ × RL 架構）`,
       ``,
       `- 資料基準日：${tradeDate}（快照匯出時間：${snapshot.exportedAt.slice(0, 10)}）`,
-      `- 統一實驗架構：${archName}`,
-      `- 分群設定：K=${kCount} · ${algoMeta.label} · ${experiment.config.clustering.distanceMetric}`,
+      `- 因子 A（分群設定）：K=${kCount} · ${algoMeta.label} · ${experiment.config.clustering.distanceMetric}`,
+      `- 因子 C（控制 RL 架構）：${archName}`,
       `- 上市櫃總清單：${universe.meta.totalCount} 檔 · 五年期合格樣本：${experiment.eligibleStockCount} 檔`,
-      `- 測試集夏普：分群 **${experiment.overallClusterRLTest.sharpeRatio.toFixed(2)}** vs. Gamma **${experiment.overallGammaTest.sharpeRatio.toFixed(2)}**`,
-      `- 保留集報酬：分群 **${experiment.overallClusterRLReserve.cumulativeReturnPct.toFixed(2)}%** vs. Gamma **${experiment.overallGammaReserve.cumulativeReturnPct.toFixed(2)}%**`,
+      `- 測試集 H₁ 判決：**${h1Test.label}**｜夏普 **${experiment.overallClusterRLTest.sharpeRatio.toFixed(2)}** vs. Gamma **${experiment.overallGammaTest.sharpeRatio.toFixed(2)}**（Δ ${h1Test.sharpeDelta >= 0 ? '+' : ''}${h1Test.sharpeDelta.toFixed(2)}）`,
+      `- 保留集 H₁ 判決：**${h1Reserve.label}**｜報酬 **${experiment.overallClusterRLReserve.cumulativeReturnPct.toFixed(2)}%** vs. Gamma **${experiment.overallGammaReserve.cumulativeReturnPct.toFixed(2)}%**`,
       ``,
     ];
     if (crossMatrix) {
-      lines.push(`## 四架構交叉因子平均 Alpha：${crossMatrix.interactionStats.avgClusteringAlpha.toFixed(2)}`);
+      lines.push(`## 四、交叉因子平均 H₁ 超額夏普：${crossMatrix.interactionStats.avgClusteringAlpha >= 0 ? '+' : ''}${crossMatrix.interactionStats.avgClusteringAlpha.toFixed(2)}`);
       lines.push(``);
     }
-    lines.push(`## 參考文獻 (APA 7th)`);
+    const anovaReport =
+      crossMatrix?.anova ??
+      (experiment.stockResults?.length
+        ? buildSingleArchAnovaFromStockResults({
+            stockResults: experiment.stockResults,
+            clustersMeta: experiment.clusters.map((c) => ({
+              clusterId: c.clusterId,
+              modelName: c.modelName,
+              clusterLabel: c.label,
+              color: c.color,
+            })),
+          })
+        : null);
+    if (anovaReport) {
+      lines.push(...formatAnovaReportMarkdown(anovaReport, Boolean(crossMatrix?.anova)));
+    }
+    lines.push(`## 六、參考文獻 (APA 7th)`);
     for (const cit of ACADEMIC_CITATIONS) lines.push(`- ${cit.apa}`);
 
     const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
@@ -311,6 +334,7 @@ export default function ReportApp() {
               {activeTab === 'cross-matrix' && (
                 <ReadOnlyCrossFactorMatrix
                   matrix={snapshot.crossMatrix}
+                  experiment={snapshot.experiment}
                   onSelectClusterAndNavigate={(cid, tab) => handleSelectClusterAndNavigate(cid, tab)}
                 />
               )}

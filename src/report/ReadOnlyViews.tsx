@@ -38,6 +38,8 @@ import {
   StockTimeSeriesDetail,
   StockVerificationRow,
 } from '../shared/quantModel';
+import { buildSingleArchAnovaFromStockResults } from '../shared/anovaStats';
+import { AnovaAnalysisPanel } from '../components/AnovaAnalysisPanel';
 import type { ExportedStockTraceBundle } from './types';
 
 function escapeCsvCell(val: string | number): string {
@@ -1891,8 +1893,9 @@ const ARCH_ORDER: RLArchitectureId[] = [
 
 export const ReadOnlyCrossFactorMatrix: React.FC<{
   matrix: CrossFactorMatrixResult | null;
+  experiment?: RealExperimentResult | null;
   onSelectClusterAndNavigate: (clusterId: number, tab: 'nlp-citations') => void;
-}> = ({ matrix, onSelectClusterAndNavigate }) => {
+}> = ({ matrix, experiment, onSelectClusterAndNavigate }) => {
   const [metric, setMetric] = useState<'sharpe' | 'alpha_sharpe' | 'test_return' | 'reserve_return' | 'dir_acc' | 'rmse'>('alpha_sharpe');
 
   const cellMap = useMemo(() => {
@@ -1903,10 +1906,31 @@ export const ReadOnlyCrossFactorMatrix: React.FC<{
     return map;
   }, [matrix]);
 
+  const fallbackTwoWayAnova = useMemo(() => {
+    if (matrix?.anova || !experiment?.stockResults?.length) return null;
+    return buildSingleArchAnovaFromStockResults({
+      stockResults: experiment.stockResults,
+      clustersMeta: experiment.clusters.map((c) => ({
+        clusterId: c.clusterId,
+        modelName: c.modelName,
+        clusterLabel: c.label,
+        color: c.color,
+      })),
+    });
+  }, [matrix, experiment]);
+
+  const activeAnovaReport = matrix?.anova ?? fallbackTwoWayAnova;
+  const isThreeWayAnova = Boolean(matrix?.anova);
+
   if (!matrix) {
     return (
-      <div className="border border-slate-800/90 bg-[#111827] rounded-lg p-10 text-center text-xs text-slate-400">
-        本次靜態快照尚未包含 4 架構交叉因子矩陣結果。
+      <div className="space-y-6">
+        <div className="border border-slate-800/90 bg-[#111827] rounded-lg p-10 text-center text-xs text-slate-400">
+          本次靜態快照尚未包含 4 架構交叉因子矩陣結果。
+        </div>
+        {activeAnovaReport && (
+          <AnovaAnalysisPanel report={activeAnovaReport} isThreeWay={false} />
+        )}
       </div>
     );
   }
@@ -2077,6 +2101,14 @@ export const ReadOnlyCrossFactorMatrix: React.FC<{
           </table>
         </div>
       </section>
+
+      {activeAnovaReport && (
+        <AnovaAnalysisPanel
+          report={activeAnovaReport}
+          isThreeWay={isThreeWayAnova}
+          hasLegacyMatrixWithoutAnova={Boolean(matrix && !matrix.anova)}
+        />
+      )}
     </div>
   );
 };

@@ -29,6 +29,10 @@ import {
   TrainConfig,
   evaluateH1Verdict,
 } from './shared/quantModel';
+import {
+  buildSingleArchAnovaFromStockResults,
+  formatAnovaReportMarkdown,
+} from './shared/anovaStats';
 import { OverviewSection } from './components/OverviewSection';
 import { ClusteringDiagnosticsSection } from './components/ClusteringDiagnosticsSection';
 import { ClusteringExplorer } from './components/ClusteringExplorer';
@@ -453,7 +457,25 @@ export default function App() {
       lines.push(``);
     }
 
-    lines.push(`## 五、參考文獻 (APA 7th)`);
+    const anovaReport =
+      crossJob?.result?.anova ??
+      (experiment?.stockResults?.length
+        ? buildSingleArchAnovaFromStockResults({
+            stockResults: experiment.stockResults,
+            clustersMeta: experiment.clusters.map((c) => ({
+              clusterId: c.clusterId,
+              modelName: c.modelName,
+              clusterLabel: c.label,
+              color: c.color,
+            })),
+          })
+        : null);
+
+    if (anovaReport) {
+      lines.push(...formatAnovaReportMarkdown(anovaReport, Boolean(crossJob?.result?.anova)));
+    }
+
+    lines.push(`## 六、參考文獻 (APA 7th)`);
     for (const cit of ACADEMIC_CITATIONS) {
       lines.push(`- ${cit.apa}`);
     }
