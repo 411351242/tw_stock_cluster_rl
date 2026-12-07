@@ -31,7 +31,24 @@ export interface CachedTickerRecord {
 }
 
 const CACHE_DIR = path.resolve(process.cwd(), '.cache', 'tw-history');
+const ROSTER_CACHE_FILE = path.resolve(process.cwd(), '.cache', 'tw-roster-latest.json');
 const MAX_CACHE_AGE_MS = 24 * 60 * 60 * 1000;
+
+export function getExpectedLatestTaipeiTradingDate(): string {
+  // Convert current UTC time to Asia/Taipei (UTC+8)
+  const taipeiNow = new Date(Date.now() + 8 * 60 * 60 * 1000);
+  const hour = taipeiNow.getUTCHours();
+  const min = taipeiNow.getUTCMinutes();
+  // Before 14:00 TST, latest completed daily close is previous trading day
+  if (hour < 14 || (hour === 14 && min < 0)) {
+    taipeiNow.setUTCDate(taipeiNow.getUTCDate() - 1);
+  }
+  // Roll back past Saturday (6) / Sunday (0)
+  while (taipeiNow.getUTCDay() === 0 || taipeiNow.getUTCDay() === 6) {
+    taipeiNow.setUTCDate(taipeiNow.getUTCDate() - 1);
+  }
+  return taipeiNow.toISOString().slice(0, 10);
+}
 
 function ensureCacheDir(): void {
   if (!fs.existsSync(CACHE_DIR)) {
@@ -153,10 +170,45 @@ function loadDiskCacheIntoMemory(): void {
   }
 }
 
+function loadRosterFromDisk(): CompanyRosterItem[] | null {
+  try {
+    if (!fs.existsSync(ROSTER_CACHE_FILE)) return null;
+    const raw = fs.readFileSync(ROSTER_CACHE_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as { savedAt?: string; items?: CompanyRosterItem[] };
+    if (parsed && Array.isArray(parsed.items) && parsed.items.length > 0) {
+      return parsed.items;
+    }
+  } catch {
+    // Ignore corrupted roster cache
+  }
+  return null;
+}
+
+function saveRosterToDisk(items: CompanyRosterItem[]): void {
+  try {
+    const dir = path.dirname(ROSTER_CACHE_FILE);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      ROSTER_CACHE_FILE,
+      JSON.stringify({ savedAt: new Date().toISOString(), items })
+    );
+  } catch {
+    // Non-fatal disk write error
+  }
+}
+
 export async function getFullCompanyRoster(forceRefresh = false): Promise<CompanyRosterItem[]> {
   const now = Date.now();
-  if (!forceRefresh && rosterCache && rosterCache.expiresAt > now) {
+  if (!forceRefresh && rosterCache && rosterCache.items.length > 0) {
     return rosterCache.items;
+  }
+
+  if (!forceRefresh) {
+    const diskItems = loadRosterFromDisk();
+    if (diskItems && diskItems.length > 0) {
+      rosterCache = { items: diskItems, expiresAt: now + 24 * 60 * 60 * 1000 };
+      return diskItems;
+    }
   }
 
   const [twseInfoRes, tpexInfoRes, twseDayRes, tpexQuoteRes] = await Promise.allSettled([
@@ -233,7 +285,8 @@ export async function getFullCompanyRoster(forceRefresh = false): Promise<Compan
 
   const items = Array.from(map.values());
   if (items.length > 0) {
-    rosterCache = { items, expiresAt: now + 6 * 60 * 60 * 1000 };
+    rosterCache = { items, expiresAt: now + 24 * 60 * 60 * 1000 };
+    saveRosterToDisk(items);
   }
   return items;
 }
@@ -308,11 +361,14 @@ export async function fetchFiveYearBarsFromYahoo(
 export async function ensureTickerCached(item: CompanyRosterItem, force = false): Promise<CachedTickerRecord | null> {
   loadDiskCacheIntoMemory();
   const existing = memorySeriesCache.get(item.code);
+  const expectedDate = getExpectedLatestTaipeiTradingDate();
+  const lastBarDate = existing?.bars[existing.bars.length - 1]?.date ?? '';
   if (
     !force &&
     existing &&
-    Date.now() - new Date(existing.fetchedAt).getTime() < MAX_CACHE_AGE_MS &&
-    existing.bars.length > 0
+    existing.bars.length > 0 &&
+    (lastBarDate >= expectedDate ||
+      Date.now() - new Date(existing.fetchedAt).getTime() < MAX_CACHE_AGE_MS)
   ) {
     return existing;
   }

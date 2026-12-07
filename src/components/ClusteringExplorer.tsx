@@ -7,6 +7,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import {
+  CLUSTERING_ALGORITHMS,
   CLUSTER_PROFILES,
   MarketType,
   MarketUniverseResponse,
@@ -67,6 +68,10 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
   const activeArchMeta = experiment
     ? RL_ARCHITECTURES[experiment.config.rlArchitecture]
     : RL_ARCHITECTURES.TD_Q_LEARNING;
+  const activeAlgoMeta = experiment
+    ? CLUSTERING_ALGORITHMS[experiment.config.clustering.algorithm]
+    : CLUSTERING_ALGORITHMS.KMEANS_QUANTILE;
+  const kCount = experiment?.config.clustering.k ?? 6;
 
   // --- Filtered datasets for both modes ---
   const filtered5YStocks = useMemo(() => {
@@ -686,7 +691,7 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
 
             {spectrumMode === 'train_5y' && experiment && (
               <div className="text-[11px] text-slate-400 font-mono-tabular">
-                訓練集界線：{experiment.splitBoundaries.trainStart} → {experiment.splitBoundaries.trainEnd}（{experiment.splitBoundaries.trainDays} 日 · 統一架構 {activeArchMeta.shortName}）
+                訓練集 {experiment.splitBoundaries.trainStart} → {experiment.splitBoundaries.trainEnd}（{experiment.splitBoundaries.trainDays} 日 · 因子 A {activeAlgoMeta.label} · 因子 C {activeArchMeta.shortName}）
               </div>
             )}
           </div>
@@ -788,13 +793,13 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
             <div>
               <h2 className="text-sm font-semibold text-slate-100">
                 {spectrumMode === 'train_5y'
-                  ? `五年期訓練集 K-Means 行為分群光譜（已排除新股 · ${filtered5YStocks.length} 檔合格）`
+                  ? `五年期訓練集「${activeAlgoMeta.label}」分群光譜（K=${kCount} · ${filtered5YStocks.length} 檔合格）`
                   : `全市場當日橫斷面分群散佈圖（${filteredSnapshotStocks.length.toLocaleString()} 檔）`}
               </h2>
               <p className="text-xs text-slate-400 mt-0.5">
                 {spectrumMode === 'train_5y'
-                  ? '座標與群心僅由訓練集軌跡計算以防洩漏，點擊任一標的載入五年三段式路徑與模型對照'
-                  : '滑鼠懸停檢視即時報價與特徵座標，點擊任一點位載入近 60 日走勢與未來 5 日推論'}
+                  ? '座標與群心僅由訓練期計算；點選個股檢視五年三段路徑與模型對照'
+                  : '懸停檢視即時報價座標；點選個股載入近 60 日走勢與未來 5 日推論'}
               </p>
             </div>
             <span className="text-[11px] text-slate-400 font-mono-tabular whitespace-nowrap shrink-0">

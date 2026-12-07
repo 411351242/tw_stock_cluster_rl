@@ -95,6 +95,15 @@ export interface MarketUniverseResponse {
   };
 }
 
+export interface MarketFreshnessResponse {
+  cachedTradeDate: string;
+  latestMarketDate: string | null;
+  expectedTaipeiDate: string;
+  hasNewerDay: boolean;
+  checkedAt: string;
+  note: string;
+}
+
 export interface HistoricalBar {
   date: string;
   open: number;
@@ -772,6 +781,58 @@ export const TWSE_INDUSTRY_MAP: Record<string, string> = {
   '38': '居家生活',
 };
 
+export interface H1VerdictResult {
+  status: 'supported' | 'mixed' | 'rejected';
+  label: string;
+  shortLabel: string;
+  sharpeDelta: number;
+  returnDelta: number;
+  accDelta: number;
+  rmseReduction: number;
+}
+
+export function evaluateH1Verdict(
+  clusterMetrics: ModelEvalMetrics,
+  gammaMetrics: ModelEvalMetrics
+): H1VerdictResult {
+  const sharpeDelta = clusterMetrics.sharpeRatio - gammaMetrics.sharpeRatio;
+  const returnDelta = clusterMetrics.cumulativeReturnPct - gammaMetrics.cumulativeReturnPct;
+  const accDelta = clusterMetrics.directionalAccuracy - gammaMetrics.directionalAccuracy;
+  const rmseReduction = gammaMetrics.rmsePct - clusterMetrics.rmsePct;
+
+  let status: H1VerdictResult['status'];
+  let label: string;
+  let shortLabel: string;
+
+  if (sharpeDelta > 0 && returnDelta >= 0) {
+    status = 'supported';
+    label = 'H₁ 成立（先分群勝過 Gamma）';
+    shortLabel = 'H₁ 成立';
+  } else if (sharpeDelta <= 0 && returnDelta < 0) {
+    status = 'rejected';
+    label = 'H₁ 未成立（全域 Gamma 佔優）';
+    shortLabel = 'Gamma 佔優';
+  } else if (sharpeDelta >= 0) {
+    status = 'mixed';
+    label = 'H₁ 部分成立（夏普佔優・報酬落後）';
+    shortLabel = '部分成立';
+  } else {
+    status = 'mixed';
+    label = 'H₁ 部分成立（報酬佔優・夏普落後）';
+    shortLabel = '部分成立';
+  }
+
+  return {
+    status,
+    label,
+    shortLabel,
+    sharpeDelta,
+    returnDelta,
+    accDelta,
+    rmseReduction,
+  };
+}
+
 export const CLUSTER_PROFILES: ClusterProfile[] = [
   {
     id: 0,
@@ -789,7 +850,7 @@ export const CLUSTER_PROFILES: ClusterProfile[] = [
     dominantSectors: ['半導體業', '電腦及週邊設備業', '電子零組件業'],
     representativeCodes: ['2330', '2454', '2382', '3231', '3711', '6669', '5274', '3661'],
     rlAlgorithm: '統一實驗架構',
-    rewardFunction: '非對稱回撤懲罰獎勵（1~6號與 Gamma 共享同一獎勵函數）',
+    rewardFunction: '非對稱回撤懲罰獎勵（分群模型與全域 Gamma 共享同一獎勵函數）',
     stateFeatures: ['20日動能斜率', '外資連買天數標準化', '費半指數隔夜報酬', '量價背離指標'],
     clusterRL: {
       rmse: 1.84,

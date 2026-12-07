@@ -302,8 +302,8 @@ export const DataPipelineSection: React.FC<DataPipelineSectionProps> = ({
           <h2 className="text-base font-semibold text-slate-100">
             09. 原始資料（Raw Data）與經處理資料（Processed Data）管線檢視器
           </h2>
-          <p className="text-xs text-slate-400 mt-0.5">
-            提供「五年期多日歷史序列（含 TRAIN / TEST / RESERVE 因果特徵）」與「當日上市櫃全市場快照」雙重檢視
+          <p className="text-xs text-slate-400 mt-0.5 font-mono-tabular">
+            五年期日線因果序列（TRAIN {trainPct}% / TEST {testPct}% / RESERVE {Math.max(5, 100 - trainPct - testPct)}%）· TWSE + TPEx 當日收盤快照
           </p>
         </div>
 
@@ -468,8 +468,8 @@ export const DataPipelineSection: React.FC<DataPipelineSectionProps> = ({
           {/* 5Y Daily Table */}
           <section className="border border-slate-800/90 bg-[#111827] rounded-lg overflow-hidden">
             <div className="px-5 py-3 border-b border-slate-800/80 flex items-center justify-between text-xs text-slate-400">
-              <span>
-                左側琥珀色欄位為 Yahoo Finance 抓回之每日原始 OHLCV（Raw Data），右側青藍色欄位為嚴格因果運算之 RL 輸入特徵（Processed Data）
+              <span className="font-mono-tabular">
+                左側琥珀：Yahoo Finance 原始 OHLCV · 右側青藍：因果特徵向量 (Processed)
               </span>
               <div className="flex items-center gap-2 font-mono-tabular shrink-0">
                 <span>共 {filteredSeriesRows.length} 個交易日</span>

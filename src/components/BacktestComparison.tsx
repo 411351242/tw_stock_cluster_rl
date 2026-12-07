@@ -1,6 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { Search } from 'lucide-react';
-import { RL_ARCHITECTURES, RealExperimentResult } from '../shared/quantModel';
+import {
+  CLUSTERING_ALGORITHMS,
+  RL_ARCHITECTURES,
+  RealExperimentResult,
+  evaluateH1Verdict,
+} from '../shared/quantModel';
 
 interface BacktestComparisonProps {
   experiment: RealExperimentResult | null;
@@ -25,6 +30,9 @@ export const BacktestComparison: React.FC<BacktestComparisonProps> = ({
   const activeArch = experiment
     ? RL_ARCHITECTURES[experiment.config.rlArchitecture]
     : RL_ARCHITECTURES.TD_Q_LEARNING;
+  const activeAlgo = experiment
+    ? CLUSTERING_ALGORITHMS[experiment.config.clustering.algorithm]
+    : CLUSTERING_ALGORITHMS.KMEANS_QUANTILE;
 
   const seriesData = useMemo(() => {
     if (!activeCluster) return null;
@@ -121,13 +129,13 @@ export const BacktestComparison: React.FC<BacktestComparisonProps> = ({
       <section className="border border-slate-800/90 bg-[#111827] rounded-lg p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
         <div>
           <h2 className="text-base font-semibold text-slate-100">
-            07. 樣本外凍結驗證（統一架構 {activeArch.shortName}）：1～{experiment.config.clustering.k} 號模型 vs. Gamma
+            07. 因子 B 樣本外凍結驗證（1～{experiment.config.clustering.k} 號模型 vs. 全域 Gamma）
           </h2>
           <p className="text-xs text-slate-400 mt-0.5 font-mono-tabular">
-            訓練 {experiment.splitBoundaries.trainStart}~{experiment.splitBoundaries.trainEnd} ({experiment.config.trainPct}%) ·{' '}
+            因子 A：{activeAlgo.label} (K={experiment.config.clustering.k}) · 因子 C：{activeArch.shortName} ·{' '}
             {evalWindow === 'TEST'
-              ? `測試區間：${experiment.splitBoundaries.testStart} ~ ${experiment.splitBoundaries.testEnd} (${experiment.config.testPct}% · ${experiment.splitBoundaries.testDays}日)`
-              : `保留區間：${experiment.splitBoundaries.reserveStart} ~ ${experiment.splitBoundaries.reserveEnd} (${experiment.config.reservePct}% · ${experiment.splitBoundaries.reserveDays}日)`}
+              ? `TEST：${experiment.splitBoundaries.testStart}~${experiment.splitBoundaries.testEnd} (${experiment.splitBoundaries.testDays}日)`
+              : `RESERVE：${experiment.splitBoundaries.reserveStart}~${experiment.splitBoundaries.reserveEnd} (${experiment.splitBoundaries.reserveDays}日)`}
           </p>
         </div>
 
@@ -209,6 +217,61 @@ export const BacktestComparison: React.FC<BacktestComparisonProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Active Cluster H1 Hypothesis Verdict Strip */}
+        {(() => {
+          const h1 = evaluateH1Verdict(seriesData.cMetrics, seriesData.gMetrics);
+          return (
+            <div className="bg-[#0D131F] border border-slate-800 rounded-md px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs font-mono-tabular">
+              <div className="flex items-center gap-3">
+                <span className="font-sans text-slate-400">
+                  {activeCluster.modelName}（{evalWindow === 'TEST' ? '測試集' : '保留集'}）H₁ 檢定：
+                </span>
+                <span
+                  className={`font-sans font-semibold ${
+                    h1.status === 'supported'
+                      ? 'text-emerald-400'
+                      : h1.status === 'rejected'
+                      ? 'text-rose-400'
+                      : 'text-amber-400'
+                  }`}
+                >
+                  {h1.label}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-300">
+                <span>
+                  ΔSharpe{' '}
+                  <strong className={h1.sharpeDelta >= 0 ? 'text-sky-400' : 'text-rose-400'}>
+                    {h1.sharpeDelta >= 0 ? '+' : ''}
+                    {h1.sharpeDelta.toFixed(2)}
+                  </strong>
+                </span>
+                <span>
+                  ΔReturn{' '}
+                  <strong className={h1.returnDelta >= 0 ? 'text-sky-400' : 'text-rose-400'}>
+                    {h1.returnDelta >= 0 ? '+' : ''}
+                    {h1.returnDelta.toFixed(2)}%
+                  </strong>
+                </span>
+                <span>
+                  ΔAcc{' '}
+                  <strong className={h1.accDelta >= 0 ? 'text-sky-400' : 'text-rose-400'}>
+                    {h1.accDelta >= 0 ? '+' : ''}
+                    {h1.accDelta.toFixed(1)} pp
+                  </strong>
+                </span>
+                <span>
+                  ΔRMSE{' '}
+                  <strong className={h1.rmseReduction >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                    {h1.rmseReduction >= 0 ? '-' : '+'}
+                    {Math.abs(h1.rmseReduction).toFixed(3)}%
+                  </strong>
+                </span>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Equity Curve SVG */}
         {equitySvg && (

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { RefreshCw, AlertCircle, Search } from 'lucide-react';
 import {
+  CLUSTERING_ALGORITHMS,
   ModelPolicySnapshot,
   RL_ARCHITECTURES,
   RL_STATE_FEATURES,
@@ -54,6 +55,9 @@ export const DecisionAttributionSection: React.FC<DecisionAttributionSectionProp
   const activeArch = experiment
     ? RL_ARCHITECTURES[experiment.config.rlArchitecture]
     : RL_ARCHITECTURES.TD_Q_LEARNING;
+  const activeAlgo = experiment
+    ? CLUSTERING_ALGORITHMS[experiment.config.clustering.algorithm]
+    : CLUSTERING_ALGORITHMS.KMEANS_QUANTILE;
 
   const clusterStocks = useMemo(() => {
     const rows = (experiment?.stockResults ?? []).filter(
@@ -132,13 +136,13 @@ export const DecisionAttributionSection: React.FC<DecisionAttributionSectionProp
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-800/80">
           <div>
             <p className="text-xs font-medium text-sky-400">
-              05. 模型決策依據與可解釋性（Policy Attribution & Daily Audit）
+              05. 因子 B 策略歸因與逐日追蹤（先分群 vs. 全域 Gamma）
             </p>
             <h2 className="text-lg font-semibold text-slate-50 mt-0.5">
-              8 維狀態特徵權重熱力圖、分群 vs. Gamma 策略差異及個股逐日推演軌跡
+              8 維狀態權重熱力圖與個股逐日決策推演
             </h2>
             <p className="text-xs text-slate-400 mt-0.5 font-mono-tabular">
-              統一實驗架構：{activeArch.fullName} · 訓練集凍結權重對照
+              因子 A：{activeAlgo.label} (K={experiment.config.clustering.k}) · 因子 C：{activeArch.shortName} · 訓練集凍結權重
             </p>
           </div>
 
@@ -363,8 +367,8 @@ export const DecisionAttributionSection: React.FC<DecisionAttributionSectionProp
             </div>
           </div>
 
-          <div className="p-3 bg-[#0D131F] border border-slate-800 rounded text-[11px] text-slate-300 leading-relaxed">
-            Gamma 模型因同時混雜低波金融、高波電子與週期股，各因子權重常互相抵銷趨近於零；分群模型則能對該聚落主導訊號建立清晰的非對稱權重。
+          <div className="p-3 bg-[#0D131F] border border-slate-800 rounded text-[11px] text-slate-400">
+            異質混合導致 Gamma 因子權重相互抵銷；分群模型保留同質聚落的主導非對稱權重。
           </div>
         </div>
       </section>

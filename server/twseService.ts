@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import {
   buildBaselineUniverse,
   CLUSTER_PROFILES,
@@ -5,20 +7,47 @@ import {
   ForecastPoint,
   hashTicker,
   HistoricalBar,
+  MarketFreshnessResponse,
   MarketType,
   MarketUniverseResponse,
   StockClusterPoint,
   StockHistoryResponse,
   TWSE_INDUSTRY_MAP,
 } from '../src/shared/quantModel.ts';
+import { getExpectedLatestTaipeiTradingDate, getFullCompanyRoster } from './historyStore.ts';
 
 interface CachedUniverse {
   data: MarketUniverseResponse;
   expiresAt: number;
 }
 
-const CACHE_TTL_MS = 10 * 60 * 1000;
+const UNIVERSE_CACHE_FILE = path.resolve(process.cwd(), '.cache', 'tw-universe-latest.json');
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 let universeCache: CachedUniverse | null = null;
+
+function loadUniverseFromDisk(): MarketUniverseResponse | null {
+  try {
+    if (!fs.existsSync(UNIVERSE_CACHE_FILE)) return null;
+    const raw = fs.readFileSync(UNIVERSE_CACHE_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as MarketUniverseResponse;
+    if (parsed && Array.isArray(parsed.stocks) && parsed.stocks.length > 0 && parsed.meta) {
+      return parsed;
+    }
+  } catch {
+    // Ignore corrupted snapshot cache
+  }
+  return null;
+}
+
+function saveUniverseToDisk(data: MarketUniverseResponse): void {
+  try {
+    const dir = path.dirname(UNIVERSE_CACHE_FILE);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(UNIVERSE_CACHE_FILE, JSON.stringify(data));
+  } catch {
+    // Non-fatal disk write error
+  }
+}
 
 function parseNumeric(val: unknown): number {
   if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
@@ -98,8 +127,21 @@ interface TpexCompanyInfoRow {
 
 export async function getMarketUniverse(forceRefresh = false): Promise<MarketUniverseResponse> {
   const now = Date.now();
-  if (!forceRefresh && universeCache && universeCache.expiresAt > now) {
+  if (!forceRefresh && universeCache && universeCache.data.stocks.length > 0) {
     return universeCache.data;
+  }
+
+  if (!forceRefresh) {
+    const diskData = loadUniverseFromDisk();
+    if (diskData) {
+      universeCache = { data: diskData, expiresAt: now + CACHE_TTL_MS };
+      return diskData;
+    }
+  }
+
+  if (forceRefresh) {
+    // Refresh company roster on manual sync as well, non-fatal if slow
+    getFullCompanyRoster(true).catch(() => undefined);
   }
 
   const [twseRes, twseInfoRes, tpexRes, tpexInfoRes] = await Promise.allSettled([
@@ -258,6 +300,7 @@ export async function getMarketUniverse(forceRefresh = false): Promise<MarketUni
       },
     };
     universeCache = { data: response, expiresAt: now + CACHE_TTL_MS };
+    saveUniverseToDisk(response);
     return response;
   }
 
@@ -293,6 +336,62 @@ export async function getMarketUniverse(forceRefresh = false): Promise<MarketUni
       warning: '目前環境無法連線至 TWSE / TPEx 開放資料端點，顯示預先建置之代表性上市櫃基準數據。',
     },
   };
+}
+
+export async function checkMarketFreshness(): Promise<MarketFreshnessResponse> {
+  if (!universeCache) {
+    const diskData = loadUniverseFromDisk();
+    if (diskData) {
+      universeCache = { data: diskData, expiresAt: Date.now() + CACHE_TTL_MS };
+    }
+  }
+
+  const cachedTradeDate = universeCache?.data.meta.tradeDate ?? '';
+  const expectedTaipeiDate = getExpectedLatestTaipeiTradingDate();
+  const checkedAt = new Date().toISOString();
+
+  if (cachedTradeDate && cachedTradeDate >= expectedTaipeiDate) {
+    return {
+      cachedTradeDate,
+      latestMarketDate: cachedTradeDate,
+      expectedTaipeiDate,
+      hasNewerDay: false,
+      checkedAt,
+      note: '本地快取已是最新交易日收盤資料',
+    };
+  }
+
+  // Only query TWSE if local cache date is older than expected latest Taipei trading weekday
+  try {
+    const rows = await fetchJsonWithTimeout<TwseDayRow[]>(
+      'https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL',
+      4500
+    );
+    const sampleDateRaw = Array.isArray(rows) ? rows.find((r) => r.Date)?.Date : undefined;
+    const latestMarketDate = sampleDateRaw ? parseRocDate(sampleDateRaw) : null;
+    const hasNewerDay = Boolean(
+      latestMarketDate && (!cachedTradeDate || latestMarketDate > cachedTradeDate)
+    );
+    return {
+      cachedTradeDate,
+      latestMarketDate,
+      expectedTaipeiDate,
+      hasNewerDay,
+      checkedAt,
+      note: hasNewerDay
+        ? `偵測到新交易日收盤資料 (${latestMarketDate})`
+        : '交易所尚未發布更新日期（可能為休市日或盤中）',
+    };
+  } catch {
+    return {
+      cachedTradeDate,
+      latestMarketDate: null,
+      expectedTaipeiDate,
+      hasNewerDay: false,
+      checkedAt,
+      note: '無法連線檢查交易所日期，持續使用本地快取',
+    };
+  }
 }
 
 interface YahooChartResponse {

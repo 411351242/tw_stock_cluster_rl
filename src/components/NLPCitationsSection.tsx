@@ -14,12 +14,14 @@ import {
   CLUSTERING_ALGORITHMS,
   ClusterTrainResult,
   CrossFactorMatrixResult,
+  H1VerdictResult,
   MarketUniverseResponse,
   ModelPolicySnapshot,
   NLPSummaryResponse,
   RL_ARCHITECTURES,
   RL_STATE_FEATURES,
   RealExperimentResult,
+  evaluateH1Verdict,
 } from '../shared/quantModel';
 
 interface NLPCitationsSectionProps {
@@ -32,9 +34,13 @@ interface NLPCitationsSectionProps {
 }
 
 interface MonographSynthesis {
-  chapterOneProse: string;
-  chapterTwoProse: string;
-  drivers: string[];
+  h1Test: H1VerdictResult;
+  h1Reserve: H1VerdictResult;
+  coreTakeaway: string;
+  algoLabel: string;
+  distanceMetric: string;
+  standardization: string;
+  momentumWindowDays: number;
   riskNote: string;
   sectors: string[];
   silhouetteScore: number | null;
@@ -56,7 +62,6 @@ function buildClusterMonograph(
   c: ClusterTrainResult,
   exp: RealExperimentResult
 ): MonographSynthesis {
-  const arch = RL_ARCHITECTURES[exp.config.rlArchitecture] ?? RL_ARCHITECTURES.TD_Q_LEARNING;
   const algoMeta =
     CLUSTERING_ALGORITHMS[exp.config.clustering.algorithm] ??
     CLUSTERING_ALGORITHMS.KMEANS_QUANTILE;
@@ -70,7 +75,6 @@ function buildClusterMonograph(
     .slice(0, 4)
     .map((x) => x[0]);
 
-  // Diagnostics alignment
   const clusterQual = exp.clusteringDiagnostics?.perClusterQuality.find(
     (q) => q.clusterId === c.clusterId
   );
@@ -79,17 +83,9 @@ function buildClusterMonograph(
   );
   const boundaryCount = boundaryAudits.filter((b) => b.margin < 0.35).length;
 
-  const sharpeDiffTest = c.testMetrics.sharpeRatio - c.gammaOnClusterTest.sharpeRatio;
-  const retDiffTest = c.testMetrics.cumulativeReturnPct - c.gammaOnClusterTest.cumulativeReturnPct;
-  const rmseImprove = c.gammaOnClusterTest.rmsePct - c.testMetrics.rmsePct;
+  const h1Test = evaluateH1Verdict(c.testMetrics, c.gammaOnClusterTest);
+  const h1Reserve = evaluateH1Verdict(c.reserveMetrics, c.gammaOnClusterReserve);
 
-  const chapterOneProse =
-    `本聚落係於純訓練集期間（${exp.splitBoundaries.trainStart} 至 ${exp.splitBoundaries.trainEnd}，共 ${exp.splitBoundaries.trainDays} 交易日）採用「${algoMeta.label}」（${exp.config.clustering.distanceMetric} 距離與 ${exp.config.clustering.standardization} 標準化）自動萃取，計納入 ${c.memberCount} 檔合格上市櫃標的。產業構成以${topSectors.length ? topSectors.join('、') : '跨產業混合'}為主軸。群心呈現年化波動度 ${c.centroid.annualVolPct.toFixed(1)}%、${exp.config.clustering.momentumWindowDays}日動能 ${c.centroid.momentum60dPct >= 0 ? '+' : ''}${c.centroid.momentum60dPct.toFixed(1)}%、訓練期最大回撤 ${c.centroid.maxDrawdownPct.toFixed(1)}%，以及趨勢穩定度 R²=${c.centroid.trendR2.toFixed(2)}。` +
-    (clusterQual
-      ? ` 在幾何結構檢驗中，該聚落平均輪廓係數（Silhouette）為 ${clusterQual.avgSilhouette.toFixed(3)}、群內變異 ${clusterQual.withinVariance.toFixed(3)}，其中有 ${boundaryCount} 檔樣本的邊界間隔（Margin）低於 0.35，代表其股價行為正處於跨族群轉換的臨界帶。`
-      : '');
-
-  // Policy attribution alignment
   const modelPolicy =
     exp.policySnapshots?.clusterModels.find((m) => m.clusterId === c.clusterId) ?? null;
   const gammaPolicy = exp.policySnapshots?.gammaModel ?? null;
@@ -111,29 +107,33 @@ function buildClusterMonograph(
     .slice(0, 4);
 
   const primaryDriver = topPolicyDrivers[0];
-  const chapterTwoProse =
-    (sharpeDiffTest >= 0
-      ? `在完全相同的「${arch.fullName}」統一架構下，${c.modelName}於樣本外測試集（${exp.splitBoundaries.testStart} ~ ${exp.splitBoundaries.testEnd}）取得夏普比率 ${c.testMetrics.sharpeRatio.toFixed(2)}（對照組 Gamma 為 ${c.gammaOnClusterTest.sharpeRatio.toFixed(2)}，差距 ${sharpeDiffTest >= 0 ? '+' : ''}${sharpeDiffTest.toFixed(2)}），報酬 RMSE 亦縮減 ${rmseImprove >= 0 ? rmseImprove.toFixed(3) : '0.000'}%，印證專一聚落路徑訓練能有效濃縮同質梯度訊號。`
-      : `在採用相同「${arch.shortName}」統一架構下，${c.modelName}於測試集夏普為 ${c.testMetrics.sharpeRatio.toFixed(2)}（對照組 Gamma 為 ${c.gammaOnClusterTest.sharpeRatio.toFixed(2)}），累積報酬差距 ${retDiffTest >= 0 ? '+' : ''}${retDiffTest.toFixed(2)}%，顯示本聚落在測試區間經歷較顯著的盤勢結構轉換，或因成員數較精簡（${c.memberCount} 檔）導致在線權重更新對極端波動較為敏感。`) +
-    (modelPolicy && gammaPolicy && primaryDriver
-      ? ` 從策略權重歸因觀之，${c.modelName}在測試與保留區間的積極作多比例為 ${modelPolicy.avgActionFreqPct.long.toFixed(1)}%（Gamma 全市場模型為 ${gammaPolicy.avgActionFreqPct.long.toFixed(1)}%），作多決策最依賴「${primaryDriver.label}」（權重 ${primaryDriver.longWeight >= 0 ? '+' : ''}${primaryDriver.longWeight.toFixed(3)}，與 Gamma 差異 ${primaryDriver.deltaVsGamma >= 0 ? '+' : ''}${primaryDriver.deltaVsGamma.toFixed(3)}）。`
-      : '');
-
-  const drivers = [
-    `訓練期多維特徵座標：年化波動 ${c.centroid.annualVolPct.toFixed(1)}% · 下行波動 ${c.centroid.downsideVolPct.toFixed(1)}% · 最大回撤 ${c.centroid.maxDrawdownPct.toFixed(1)}% · 趨勢 R² ${c.centroid.trendR2.toFixed(2)}。`,
-    `統一演算法控制變因：1~${exp.config.clustering.k} 號模型與 Gamma 全數鎖定為 ${arch.fullName}（η=${exp.config.learningRate}、γ=${exp.config.gamma}、交易成本 ${exp.config.txCostBps} bps），測試集超額報酬 ${retDiffTest >= 0 ? '+' : ''}${retDiffTest.toFixed(2)}%。`,
-    `近期保留集（${exp.splitBoundaries.reserveStart} ~ ${exp.splitBoundaries.reserveEnd}）樣本外表現：${c.modelName} 累積報酬 ${c.reserveMetrics.cumulativeReturnPct >= 0 ? '+' : ''}${c.reserveMetrics.cumulativeReturnPct.toFixed(2)}%（夏普 ${c.reserveMetrics.sharpeRatio.toFixed(2)}），Gamma 為 ${c.gammaOnClusterReserve.cumulativeReturnPct >= 0 ? '+' : ''}${c.gammaOnClusterReserve.cumulativeReturnPct.toFixed(2)}%（夏普 ${c.gammaOnClusterReserve.sharpeRatio.toFixed(2)}）。`,
-  ];
+  let coreTakeaway = '';
+  if (h1Test.status === 'supported') {
+    coreTakeaway = primaryDriver
+      ? `聚落邊界濃縮有效訊號，強化「${primaryDriver.label}」權重使測試夏普領先 ${h1Test.sharpeDelta >= 0 ? '+' : ''}${h1Test.sharpeDelta.toFixed(2)}。`
+      : `專一聚落模型有效隔離跨產業雜訊，測試期風險調整後績效全面優於 Gamma。`;
+  } else if (h1Test.status === 'rejected') {
+    coreTakeaway =
+      boundaryCount > Math.max(3, Math.floor(c.memberCount * 0.25))
+        ? `低邊界樣本偏多（${boundaryCount} 檔 Margin < 0.35），使全市場 Gamma 跨群共享樣本更具泛化優勢。`
+        : `測試期盤勢結構轉換使精簡樣本對極端波動較敏感，全域 Gamma 於此群集佔優。`;
+  } else {
+    coreTakeaway = `分群模型與 Gamma 各有勝負（ΔSharpe ${h1Test.sharpeDelta >= 0 ? '+' : ''}${h1Test.sharpeDelta.toFixed(2)}、ΔReturn ${h1Test.returnDelta >= 0 ? '+' : ''}${h1Test.returnDelta.toFixed(2)}%），宜跨因子交叉檢定。`;
+  }
 
   const riskNote =
     c.centroid.annualVolPct > 35
-      ? `高波動警訊：本聚落年化波動達 ${c.centroid.annualVolPct.toFixed(1)}% 且包含 ${boundaryCount} 檔低邊界間隔個股，當市場遭遇流動性衝擊或交易摩擦成本上升（${exp.config.txCostBps} bps）時，策略部位轉換頻率提高易擴大淨值回撤。`
-      : `結構偏移警訊：本聚落屬中低波動屬性（年化 ${c.centroid.annualVolPct.toFixed(1)}%），主要風險在於宏觀利率循環或產業輪動導致訓練期與近期保留集之狀態轉移機率出現偏移。`;
+      ? `高波動聚落（年化 ${c.centroid.annualVolPct.toFixed(1)}% · 低邊界 ${boundaryCount} 檔），交易摩擦（${exp.config.txCostBps} bps）升溫時易放大換手回撤。`
+      : `中低波動聚落（年化 ${c.centroid.annualVolPct.toFixed(1)}%），主要風險為宏觀利率與產業輪動導致測試／保留期狀態轉移偏移。`;
 
   return {
-    chapterOneProse,
-    chapterTwoProse,
-    drivers,
+    h1Test,
+    h1Reserve,
+    coreTakeaway,
+    algoLabel: algoMeta.label,
+    distanceMetric: exp.config.clustering.distanceMetric,
+    standardization: exp.config.clustering.standardization,
+    momentumWindowDays: exp.config.clustering.momentumWindowDays,
     riskNote,
     sectors: topSectors,
     silhouetteScore: clusterQual ? clusterQual.avgSilhouette : null,
@@ -257,8 +257,8 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
             <h2 className="text-base font-semibold text-slate-100">
               08. 分群深度歸納與研究專論（含文獻引文）
             </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              整合 1～{k} 號聚落之訓練集物理邊界、統一架構（{activeArch.shortName}）決策權重歸因、四架構交叉因子實證與即時盤勢萃取
+            <p className="text-xs text-slate-400 mt-0.5 font-mono-tabular">
+              1～{k} 號聚落三因子實證彙整：因子 A 聚落邊界 · 因子 B（H₁：分群 vs. Gamma 權重歸因） · 因子 C（{activeArch.shortName} 及四架構穩健性）
             </p>
           </div>
 
@@ -334,7 +334,7 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
         )}
       </section>
 
-      {/* Long-Form Institutional Monograph Blocks */}
+      {/* Structured Three-Factor & H1 Hypothesis Monographs */}
       {experiment && clustersToRender.length > 0 ? (
         <div className="space-y-6">
           {clustersToRender.map((cluster) => {
@@ -342,13 +342,26 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
             const liveKey = `${experiment.runId}_${cluster.clusterId}`;
             const liveData = liveSummaries[liveKey];
 
-            // Cross-matrix cells for this cluster (if computed)
             const clusterCrossCells = crossMatrix
               ? crossMatrix.cells.filter((cell) => cell.clusterId === cluster.clusterId)
               : [];
             const bestFitRow = crossMatrix
               ? crossMatrix.bestFitByCluster.find((b) => b.clusterId === cluster.clusterId)
               : null;
+
+            const h1TestColor =
+              synth.h1Test.status === 'supported'
+                ? 'text-emerald-400'
+                : synth.h1Test.status === 'rejected'
+                  ? 'text-rose-400'
+                  : 'text-amber-400';
+
+            const h1ReserveColor =
+              synth.h1Reserve.status === 'supported'
+                ? 'text-emerald-400'
+                : synth.h1Reserve.status === 'rejected'
+                  ? 'text-rose-400'
+                  : 'text-amber-400';
 
             return (
               <article
@@ -367,12 +380,9 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
                         {cluster.modelName}
                       </span>
                       <span aria-hidden="true">·</span>
-                      <span>
-                        訓練期 {experiment.splitBoundaries.trainStart} ~{' '}
-                        {experiment.splitBoundaries.trainEnd}
-                      </span>
+                      <span>因子 A: {synth.algoLabel}</span>
                       <span aria-hidden="true">·</span>
-                      <span>{cluster.memberCount} 檔合格企業</span>
+                      <span>{cluster.memberCount} 檔合格標的</span>
                       {synth.silhouetteScore !== null && (
                         <>
                           <span aria-hidden="true">·</span>
@@ -405,31 +415,141 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
                   </button>
                 </div>
 
-                {/* Institutional Two-Column Editorial + Quantitative Ledger */}
+                {/* H1 Hypothesis Verdict Strip */}
+                <div className="px-6 py-3.5 border-b border-slate-800/80 bg-[#090D16] flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
+                    <span className="text-slate-400 font-medium">測試集 H₁ 判決</span>
+                    <span className={`font-semibold ${h1TestColor}`}>{synth.h1Test.label}</span>
+                    <span className="text-slate-500 font-mono-tabular">
+                      ΔSharpe{' '}
+                      <span className="text-slate-200">
+                        {synth.h1Test.sharpeDelta >= 0 ? '+' : ''}
+                        {synth.h1Test.sharpeDelta.toFixed(2)}
+                      </span>
+                      {' · '}ΔReturn{' '}
+                      <span className="text-slate-200">
+                        {synth.h1Test.returnDelta >= 0 ? '+' : ''}
+                        {synth.h1Test.returnDelta.toFixed(2)}%
+                      </span>
+                      {' · '}ΔAcc{' '}
+                      <span className="text-slate-200">
+                        {synth.h1Test.accDelta >= 0 ? '+' : ''}
+                        {synth.h1Test.accDelta.toFixed(2)}%
+                      </span>
+                      {' · '}ΔRMSE{' '}
+                      <span className="text-slate-200">
+                        {synth.h1Test.rmseReduction >= 0 ? '-' : '+'}
+                        {Math.abs(synth.h1Test.rmseReduction).toFixed(3)}%
+                      </span>
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono-tabular">
+                    <span className="text-slate-400 font-sans">保留集 H₁</span>
+                    <span className={`font-semibold font-sans ${h1ReserveColor}`}>
+                      {synth.h1Reserve.shortLabel}
+                    </span>
+                    <span className="text-slate-400">
+                      ΔSharpe {synth.h1Reserve.sharpeDelta >= 0 ? '+' : ''}
+                      {synth.h1Reserve.sharpeDelta.toFixed(2)} · ΔReturn{' '}
+                      {synth.h1Reserve.returnDelta >= 0 ? '+' : ''}
+                      {synth.h1Reserve.returnDelta.toFixed(2)}%
+                    </span>
+                  </div>
+                </div>
+
+                {/* Core One-Line Empirical Takeaway */}
+                <div className="px-6 py-2.5 border-b border-slate-800/60 bg-[#0D131F]/60 text-xs text-slate-300 flex items-center justify-between gap-4">
+                  <span>{synth.coreTakeaway}</span>
+                  <span className="text-[11px] text-slate-500 font-mono-tabular whitespace-nowrap shrink-0">
+                    控制變因: {activeArch.shortName} · γ={experiment.config.gamma} · {experiment.config.txCostBps} bps
+                  </span>
+                </div>
+
+                {/* Structured Two-Column Factor Breakdown + Quantitative Comparison Ledger */}
                 <div className="p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
-                  {/* Left Column: Long-Form Editorial Prose */}
-                  <div className="lg:col-span-7 space-y-6">
-                    {/* I. Physical & Behavioral Boundaries */}
-                    <div className="space-y-2">
-                      <h4 className="text-xs font-semibold tracking-wider text-sky-400 uppercase">
-                        I. 聚落股價行為與物理邊界稽核
-                      </h4>
-                      <p className="text-sm text-slate-300 leading-relaxed max-w-3xl">
-                        {synth.chapterOneProse}
-                      </p>
+                  {/* Left Column: Structured Factor A / B / C Modules */}
+                  <div className="lg:col-span-7 space-y-5">
+                    {/* Factor A: Clustering Geometry & Boundaries */}
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-xs font-semibold tracking-wider text-sky-400 uppercase">
+                          因子 A｜聚落幾何與訓練期邊界
+                        </h4>
+                        <span className="text-[11px] text-slate-500 font-mono-tabular">
+                          {experiment.splitBoundaries.trainStart} ~ {experiment.splitBoundaries.trainEnd}（{experiment.splitBoundaries.trainDays} 日）
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                        <div className="p-3 bg-[#0B101B] border border-slate-800/80 rounded-md">
+                          <div className="text-[11px] text-slate-400">年化波動</div>
+                          <div className="text-sm font-semibold font-mono-tabular text-slate-100 mt-0.5">
+                            {cluster.centroid.annualVolPct.toFixed(1)}%
+                          </div>
+                        </div>
+                        <div className="p-3 bg-[#0B101B] border border-slate-800/80 rounded-md">
+                          <div className="text-[11px] text-slate-400">
+                            {synth.momentumWindowDays}日動能
+                          </div>
+                          <div
+                            className={`text-sm font-semibold font-mono-tabular mt-0.5 ${
+                              cluster.centroid.momentum60dPct >= 0
+                                ? 'text-emerald-400'
+                                : 'text-rose-400'
+                            }`}
+                          >
+                            {cluster.centroid.momentum60dPct >= 0 ? '+' : ''}
+                            {cluster.centroid.momentum60dPct.toFixed(1)}%
+                          </div>
+                        </div>
+                        <div className="p-3 bg-[#0B101B] border border-slate-800/80 rounded-md">
+                          <div className="text-[11px] text-slate-400">訓練最大回撤</div>
+                          <div className="text-sm font-semibold font-mono-tabular text-rose-400 mt-0.5">
+                            {cluster.centroid.maxDrawdownPct.toFixed(1)}%
+                          </div>
+                        </div>
+                        <div className="p-3 bg-[#0B101B] border border-slate-800/80 rounded-md">
+                          <div className="text-[11px] text-slate-400">趨勢穩定度 R²</div>
+                          <div className="text-sm font-semibold font-mono-tabular text-sky-400 mt-0.5">
+                            {cluster.centroid.trendR2.toFixed(2)}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="px-3.5 py-2 bg-[#0B101B] border border-slate-800/80 rounded-md flex flex-wrap items-center justify-between gap-2 text-xs font-mono-tabular text-slate-300">
+                        <span>
+                          距離 {synth.distanceMetric} · 標準化 {synth.standardization}
+                        </span>
+                        <span>
+                          Silhouette {synth.silhouetteScore !== null ? synth.silhouetteScore.toFixed(3) : '--'} · 群內變異 {synth.withinVar !== null ? synth.withinVar.toFixed(3) : '--'} · 低邊界(&lt;0.35) {synth.boundaryCount} 檔
+                        </span>
+                      </div>
                     </div>
 
-                    {/* II. Unified RL Policy Attribution */}
-                    <div className="space-y-2 pt-4 border-t border-slate-800/70">
-                      <h4 className="text-xs font-semibold tracking-wider text-sky-400 uppercase">
-                        II. 統一強化學習策略歸因（模型決策權重與 Gamma 差異）
-                      </h4>
-                      <p className="text-sm text-slate-300 leading-relaxed max-w-3xl">
-                        {synth.chapterTwoProse}
-                      </p>
+                    {/* Factor B: Policy Weight Attribution (Cluster vs. Gamma) */}
+                    <div className="space-y-2.5 pt-4 border-t border-slate-800/70">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h4 className="text-xs font-semibold tracking-wider text-sky-400 uppercase">
+                          因子 B｜策略權重歸因（{cluster.modelName} vs. Gamma）
+                        </h4>
+                        {synth.modelPolicy && synth.gammaPolicy && (
+                          <span className="text-[11px] text-slate-400 font-mono-tabular">
+                            多 / 平 / 防守：{cluster.modelName}{' '}
+                            <span className="text-sky-400">
+                              {synth.modelPolicy.avgActionFreqPct.long.toFixed(0)}/
+                              {synth.modelPolicy.avgActionFreqPct.cash.toFixed(0)}/
+                              {synth.modelPolicy.avgActionFreqPct.defensive.toFixed(0)}%
+                            </span>{' '}
+                            vs. Gamma{' '}
+                            <span className="text-amber-400">
+                              {synth.gammaPolicy.avgActionFreqPct.long.toFixed(0)}/
+                              {synth.gammaPolicy.avgActionFreqPct.cash.toFixed(0)}/
+                              {synth.gammaPolicy.avgActionFreqPct.defensive.toFixed(0)}%
+                            </span>
+                          </span>
+                        )}
+                      </div>
 
                       {synth.topPolicyDrivers.length > 0 && (
-                        <div className="mt-3 border border-slate-800/80 bg-[#0B101B] rounded-md overflow-hidden">
+                        <div className="border border-slate-800/80 bg-[#0B101B] rounded-md overflow-hidden">
                           <table className="w-full text-xs text-left">
                             <thead className="border-b border-slate-800 text-[11px] text-slate-400">
                               <tr>
@@ -473,95 +593,81 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
                       )}
                     </div>
 
-                    {/* III. Cross-Factor Architecture Empirical Matrix */}
+                    {/* Factor C: Cross-Architecture H1 Robustness */}
                     <div className="space-y-2.5 pt-4 border-t border-slate-800/70">
-                      <h4 className="text-xs font-semibold tracking-wider text-sky-400 uppercase">
-                        III. 跨架構交叉因子實證對照（4 種統一 RL 架構）
-                      </h4>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h4 className="text-xs font-semibold tracking-wider text-sky-400 uppercase">
+                          因子 C｜跨 4 種 RL 架構對照檢定
+                        </h4>
+                        {bestFitRow && (
+                          <span className="text-[11px] font-mono-tabular text-emerald-400">
+                            最適配 {RL_ARCHITECTURES[bestFitRow.bestArchId].shortName} · 夏普{' '}
+                            {bestFitRow.bestTestSharpe.toFixed(2)}（H₁ Δ{' '}
+                            {bestFitRow.bestSharpeAlpha >= 0 ? '+' : ''}
+                            {bestFitRow.bestSharpeAlpha.toFixed(2)}）
+                          </span>
+                        )}
+                      </div>
+
                       {clusterCrossCells.length > 0 ? (
-                        <div className="space-y-2.5">
-                          <p className="text-xs text-slate-300 leading-relaxed max-w-3xl">
-                            在相同聚落成員與零洩漏切分下，四種 RL 架構於此群集之測試集實證結果如下
-                            {bestFitRow ? (
-                              <>
-                                ：最適配架構為{' '}
-                                <span className="text-emerald-400 font-semibold">
-                                  {RL_ARCHITECTURES[bestFitRow.bestArchId].fullName}
-                                </span>
-                                （測試集夏普{' '}
-                                <span className="font-mono-tabular">
-                                  {bestFitRow.bestTestSharpe.toFixed(2)}
-                                </span>
-                                ，超越對照組 Gamma 計{' '}
-                                <span className="font-mono-tabular">
-                                  {bestFitRow.bestSharpeAlpha >= 0 ? '+' : ''}
-                                  {bestFitRow.bestSharpeAlpha.toFixed(2)}
-                                </span>
-                                ）。
-                              </>
-                            ) : (
-                              '。'
-                            )}
-                          </p>
-                          <div className="border border-slate-800/80 bg-[#0B101B] rounded-md overflow-hidden">
-                            <table className="w-full text-xs text-left">
-                              <thead className="border-b border-slate-800 text-[11px] text-slate-400">
-                                <tr>
-                                  <th className="py-2 px-3 font-medium">RL 架構</th>
-                                  <th className="py-2 px-3 font-medium text-right">測試夏普</th>
-                                  <th className="py-2 px-3 font-medium text-right">Gamma 夏普</th>
-                                  <th className="py-2 px-3 font-medium text-right">夏普差 Alpha</th>
-                                  <th className="py-2 px-3 font-medium text-right">測試累積報酬</th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-slate-800/60 font-mono-tabular">
-                                {clusterCrossCells.map((cell) => {
-                                  const isBest = bestFitRow?.bestArchId === cell.rlArchitecture;
-                                  return (
-                                    <tr
-                                      key={cell.rlArchitecture}
-                                      className={isBest ? 'bg-emerald-950/20' : ''}
+                        <div className="border border-slate-800/80 bg-[#0B101B] rounded-md overflow-hidden">
+                          <table className="w-full text-xs text-left">
+                            <thead className="border-b border-slate-800 text-[11px] text-slate-400">
+                              <tr>
+                                <th className="py-2 px-3 font-medium">RL 架構</th>
+                                <th className="py-2 px-3 font-medium text-right">分群夏普</th>
+                                <th className="py-2 px-3 font-medium text-right">Gamma 夏普</th>
+                                <th className="py-2 px-3 font-medium text-right">H₁ 夏普差 Δ</th>
+                                <th className="py-2 px-3 font-medium text-right">測試累積報酬</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-800/60 font-mono-tabular">
+                              {clusterCrossCells.map((cell) => {
+                                const isBest = bestFitRow?.bestArchId === cell.rlArchitecture;
+                                return (
+                                  <tr
+                                    key={cell.rlArchitecture}
+                                    className={isBest ? 'bg-emerald-950/20' : ''}
+                                  >
+                                    <td className="py-2 px-3 font-sans text-slate-200">
+                                      {RL_ARCHITECTURES[cell.rlArchitecture].shortName}
+                                      {isBest && (
+                                        <span className="ml-2 text-[10px] text-emerald-400 font-medium">
+                                          最適配
+                                        </span>
+                                      )}
+                                    </td>
+                                    <td className="py-2 px-3 text-right text-sky-400 font-semibold">
+                                      {cell.clusterTestSharpe.toFixed(2)}
+                                    </td>
+                                    <td className="py-2 px-3 text-right text-amber-400">
+                                      {cell.gammaTestSharpe.toFixed(2)}
+                                    </td>
+                                    <td
+                                      className={`py-2 px-3 text-right font-semibold ${
+                                        cell.sharpeAlpha >= 0
+                                          ? 'text-emerald-400'
+                                          : 'text-rose-400'
+                                      }`}
                                     >
-                                      <td className="py-2 px-3 font-sans text-slate-200">
-                                        {RL_ARCHITECTURES[cell.rlArchitecture].shortName}
-                                        {isBest && (
-                                          <span className="ml-2 text-[10px] text-emerald-400 font-medium">
-                                            最適配
-                                          </span>
-                                        )}
-                                      </td>
-                                      <td className="py-2 px-3 text-right text-sky-400 font-semibold">
-                                        {cell.clusterTestSharpe.toFixed(2)}
-                                      </td>
-                                      <td className="py-2 px-3 text-right text-amber-400">
-                                        {cell.gammaTestSharpe.toFixed(2)}
-                                      </td>
-                                      <td
-                                        className={`py-2 px-3 text-right ${
-                                          cell.sharpeAlpha >= 0
-                                            ? 'text-emerald-400'
-                                            : 'text-rose-400'
-                                        }`}
-                                      >
-                                        {cell.sharpeAlpha >= 0 ? '+' : ''}
-                                        {cell.sharpeAlpha.toFixed(2)}
-                                      </td>
-                                      <td className="py-2 px-3 text-right text-slate-200">
-                                        {cell.clusterTestReturnPct >= 0 ? '+' : ''}
-                                        {cell.clusterTestReturnPct.toFixed(2)}%
-                                      </td>
-                                    </tr>
-                                  );
-                                })}
-                              </tbody>
-                            </table>
-                          </div>
+                                      {cell.sharpeAlpha >= 0 ? '+' : ''}
+                                      {cell.sharpeAlpha.toFixed(2)}
+                                    </td>
+                                    <td className="py-2 px-3 text-right text-slate-200">
+                                      {cell.clusterTestReturnPct >= 0 ? '+' : ''}
+                                      {cell.clusterTestReturnPct.toFixed(2)}%
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
                         </div>
                       ) : (
-                        <div className="p-3.5 bg-[#090D16] border border-slate-800 rounded-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                          <p className="text-xs text-slate-400 leading-relaxed">
-                            尚未執行「4 架構 × {k} 聚落」全交叉矩陣實驗。執行後將自動於此章節寫入四種演算法在本聚落的夏普比較與最適配架構判定。
-                          </p>
+                        <div className="p-3 bg-[#090D16] border border-slate-800 rounded-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <span className="text-xs text-slate-400">
+                            尚未執行「4 架構 × {k} 聚落」交叉矩陣（鎖定因子 A 檢驗因子 B × 因子 C）。
+                          </span>
                           {onNavigateToCrossMatrix && (
                             <button
                               type="button"
@@ -576,46 +682,207 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
                       )}
                     </div>
 
-                    {/* IV. Live Gemini Synthesis & Risk Note */}
+                    {/* Live Gemini Synthesis (only when generated) */}
                     {liveData && (
                       <div className="space-y-2 pt-4 border-t border-slate-800/70">
                         <h4 className="text-xs font-semibold tracking-wider text-emerald-400 uppercase">
-                          IV. Gemini 即時實證摘要（結合最新盤勢報價）
+                          Gemini 即時三因子歸納（結合最新收盤報價）
                         </h4>
-                        <p className="text-sm text-slate-200 leading-relaxed max-w-3xl">
+                        <p className="text-xs text-slate-200 leading-relaxed max-w-3xl">
                           {liveData.executiveSummary}
                         </p>
-                        <ul className="space-y-1 text-xs text-slate-300 leading-relaxed list-disc list-inside">
+                        <div className="grid grid-cols-1 gap-1.5 text-xs text-slate-300">
                           {liveData.regimeDrivers.map((item, idx) => (
-                            <li key={idx}>{item}</li>
+                            <div
+                              key={idx}
+                              className="px-3 py-1.5 bg-[#0B101B] border border-slate-800/70 rounded"
+                            >
+                              {item}
+                            </div>
                           ))}
-                        </ul>
+                        </div>
                       </div>
                     )}
 
-                    <div className="pt-3 border-t border-slate-800/80 text-xs text-slate-400 leading-relaxed">
-                      <span className="text-amber-400 font-medium mr-1.5">風險稽核備註：</span>
+                    <div className="pt-3 border-t border-slate-800/80 text-xs text-slate-400">
+                      <span className="text-amber-400 font-medium mr-1.5">風險稽核：</span>
                       {liveData ? liveData.riskNote : synth.riskNote}
                     </div>
                   </div>
 
-                  {/* Right Column: Statistical Margin Ledger & Attribution */}
+                  {/* Right Column: Dual-Model Quantitative Comparison Ledger */}
                   <div className="lg:col-span-5 bg-[#0D131F] border border-slate-800 rounded-md p-5 flex flex-col justify-between space-y-5">
                     <div className="space-y-3">
                       <div className="flex items-center justify-between text-xs font-medium text-slate-200 pb-2 border-b border-slate-800/70">
-                        <span>聚落實證帳本與統計邊界</span>
+                        <span>雙模型實證對照帳本</span>
                         <span className="text-sky-400 font-mono-tabular">{activeArch.shortName}</span>
+                      </div>
+
+                      <div className="border border-slate-800/80 bg-[#090D16] rounded overflow-hidden">
+                        <table className="w-full text-xs text-left">
+                          <thead className="border-b border-slate-800 text-[11px] text-slate-400">
+                            <tr>
+                              <th className="py-2 px-2.5 font-medium">樣本外指標</th>
+                              <th className="py-2 px-2.5 font-medium text-right text-sky-400">
+                                {cluster.modelName}
+                              </th>
+                              <th className="py-2 px-2.5 font-medium text-right text-amber-400">
+                                Gamma
+                              </th>
+                              <th className="py-2 px-2.5 font-medium text-right">Δ (H₁)</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-800/60 font-mono-tabular">
+                            <tr>
+                              <td className="py-2 px-2.5 font-sans text-slate-300">測試集夏普</td>
+                              <td className="py-2 px-2.5 text-right text-sky-400 font-semibold">
+                                {cluster.testMetrics.sharpeRatio.toFixed(2)}
+                              </td>
+                              <td className="py-2 px-2.5 text-right text-amber-400">
+                                {cluster.gammaOnClusterTest.sharpeRatio.toFixed(2)}
+                              </td>
+                              <td
+                                className={`py-2 px-2.5 text-right font-semibold ${
+                                  synth.h1Test.sharpeDelta >= 0
+                                    ? 'text-emerald-400'
+                                    : 'text-rose-400'
+                                }`}
+                              >
+                                {synth.h1Test.sharpeDelta >= 0 ? '+' : ''}
+                                {synth.h1Test.sharpeDelta.toFixed(2)}
+                              </td>
+                            </tr>
+                            <tr>
+                              <td className="py-2 px-2.5 font-sans text-slate-300">測試累積報酬</td>
+                              <td className="py-2 px-2.5 text-right text-sky-400">
+                                {cluster.testMetrics.cumulativeReturnPct >= 0 ? '+' : ''}
+                                {cluster.testMetrics.cumulativeReturnPct.toFixed(2)}%
+                              </td>
+                              <td className="py-2 px-2.5 text-right text-amber-400">
+                                {cluster.gammaOnClusterTest.cumulativeReturnPct >= 0 ? '+' : ''}
+                                {cluster.gammaOnClusterTest.cumulativeReturnPct.toFixed(2)}%
+                              </td>
+                              <td
+                                className={`py-2 px-2.5 text-right ${
+                                  synth.h1Test.returnDelta >= 0
+                                    ? 'text-emerald-400'
+                                    : 'text-rose-400'
+                                }`}
+                              >
+                                {synth.h1Test.returnDelta >= 0 ? '+' : ''}
+                                {synth.h1Test.returnDelta.toFixed(2)}%
+                              </td>
+                            </tr>
+                            <tr>
+                              <td className="py-2 px-2.5 font-sans text-slate-300">測試準確率</td>
+                              <td className="py-2 px-2.5 text-right text-slate-200">
+                                {cluster.testMetrics.directionalAccuracy.toFixed(1)}%
+                              </td>
+                              <td className="py-2 px-2.5 text-right text-slate-400">
+                                {cluster.gammaOnClusterTest.directionalAccuracy.toFixed(1)}%
+                              </td>
+                              <td
+                                className={`py-2 px-2.5 text-right ${
+                                  synth.h1Test.accDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                                }`}
+                              >
+                                {synth.h1Test.accDelta >= 0 ? '+' : ''}
+                                {synth.h1Test.accDelta.toFixed(1)}%
+                              </td>
+                            </tr>
+                            <tr>
+                              <td className="py-2 px-2.5 font-sans text-slate-300">測試 RMSE</td>
+                              <td className="py-2 px-2.5 text-right text-slate-200">
+                                {cluster.testMetrics.rmsePct.toFixed(3)}%
+                              </td>
+                              <td className="py-2 px-2.5 text-right text-slate-400">
+                                {cluster.gammaOnClusterTest.rmsePct.toFixed(3)}%
+                              </td>
+                              <td
+                                className={`py-2 px-2.5 text-right ${
+                                  synth.h1Test.rmseReduction >= 0
+                                    ? 'text-emerald-400'
+                                    : 'text-rose-400'
+                                }`}
+                              >
+                                {synth.h1Test.rmseReduction >= 0 ? '-' : '+'}
+                                {Math.abs(synth.h1Test.rmseReduction).toFixed(3)}%
+                              </td>
+                            </tr>
+                            <tr>
+                              <td className="py-2 px-2.5 font-sans text-slate-300">測試 MDD</td>
+                              <td className="py-2 px-2.5 text-right text-rose-300">
+                                {cluster.testMetrics.maxDrawdownPct.toFixed(2)}%
+                              </td>
+                              <td className="py-2 px-2.5 text-right text-slate-400">
+                                {cluster.gammaOnClusterTest.maxDrawdownPct.toFixed(2)}%
+                              </td>
+                              <td className="py-2 px-2.5 text-right text-slate-300">
+                                {(
+                                  cluster.testMetrics.maxDrawdownPct -
+                                  cluster.gammaOnClusterTest.maxDrawdownPct
+                                ) >= 0
+                                  ? '+'
+                                  : ''}
+                                {(
+                                  cluster.testMetrics.maxDrawdownPct -
+                                  cluster.gammaOnClusterTest.maxDrawdownPct
+                                ).toFixed(2)}%
+                              </td>
+                            </tr>
+                            <tr className="bg-[#0D131F]/70">
+                              <td className="py-2 px-2.5 font-sans text-slate-300">保留集夏普</td>
+                              <td className="py-2 px-2.5 text-right text-violet-400 font-semibold">
+                                {cluster.reserveMetrics.sharpeRatio.toFixed(2)}
+                              </td>
+                              <td className="py-2 px-2.5 text-right text-amber-400">
+                                {cluster.gammaOnClusterReserve.sharpeRatio.toFixed(2)}
+                              </td>
+                              <td
+                                className={`py-2 px-2.5 text-right font-semibold ${
+                                  synth.h1Reserve.sharpeDelta >= 0
+                                    ? 'text-emerald-400'
+                                    : 'text-rose-400'
+                                }`}
+                              >
+                                {synth.h1Reserve.sharpeDelta >= 0 ? '+' : ''}
+                                {synth.h1Reserve.sharpeDelta.toFixed(2)}
+                              </td>
+                            </tr>
+                            <tr className="bg-[#0D131F]/70">
+                              <td className="py-2 px-2.5 font-sans text-slate-300">保留累積報酬</td>
+                              <td className="py-2 px-2.5 text-right text-violet-400">
+                                {cluster.reserveMetrics.cumulativeReturnPct >= 0 ? '+' : ''}
+                                {cluster.reserveMetrics.cumulativeReturnPct.toFixed(2)}%
+                              </td>
+                              <td className="py-2 px-2.5 text-right text-amber-400">
+                                {cluster.gammaOnClusterReserve.cumulativeReturnPct >= 0 ? '+' : ''}
+                                {cluster.gammaOnClusterReserve.cumulativeReturnPct.toFixed(2)}%
+                              </td>
+                              <td
+                                className={`py-2 px-2.5 text-right ${
+                                  synth.h1Reserve.returnDelta >= 0
+                                    ? 'text-emerald-400'
+                                    : 'text-rose-400'
+                                }`}
+                              >
+                                {synth.h1Reserve.returnDelta >= 0 ? '+' : ''}
+                                {synth.h1Reserve.returnDelta.toFixed(2)}%
+                              </td>
+                            </tr>
+                          </tbody>
+                        </table>
                       </div>
 
                       <dl className="divide-y divide-slate-800/70 text-xs">
                         <div className="py-2 flex justify-between gap-4">
-                          <dt className="text-slate-400">主要產業構成</dt>
+                          <dt className="text-slate-400 shrink-0">主要產業構成</dt>
                           <dd className="text-slate-200 text-right">
                             {synth.sectors.length > 0 ? synth.sectors.join('、') : '--'}
                           </dd>
                         </div>
                         <div className="py-2 flex justify-between gap-4">
-                          <dt className="text-slate-400">群內代表企業</dt>
+                          <dt className="text-slate-400 shrink-0">群內代表企業</dt>
                           <dd className="text-slate-200 font-mono-tabular text-right">
                             {cluster.representativeStocks
                               .map((s) => `${s.code} ${s.name}`)
@@ -623,81 +890,12 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
                           </dd>
                         </div>
                         <div className="py-2 flex justify-between gap-4">
-                          <dt className="text-slate-400">訓練特徵（波動 / 動能 / 回撤）</dt>
-                          <dd className="text-slate-200 font-mono-tabular text-right">
-                            {cluster.centroid.annualVolPct.toFixed(1)}% /{' '}
-                            {cluster.centroid.momentum60dPct >= 0 ? '+' : ''}
-                            {cluster.centroid.momentum60dPct.toFixed(1)}% /{' '}
-                            {cluster.centroid.maxDrawdownPct.toFixed(1)}%
+                          <dt className="text-slate-400 shrink-0">統一控制參數</dt>
+                          <dd className="text-slate-300 font-mono-tabular text-right">
+                            η={experiment.config.learningRate} · γ={experiment.config.gamma} · {experiment.config.txCostBps} bps
                           </dd>
                         </div>
-                        <div className="py-2 flex justify-between gap-4">
-                          <dt className="text-slate-400">輪廓係數 / 低邊界樣本</dt>
-                          <dd className="text-slate-200 font-mono-tabular text-right">
-                            {synth.silhouetteScore !== null
-                              ? synth.silhouetteScore.toFixed(3)
-                              : '--'}{' '}
-                            / {synth.boundaryCount} 檔
-                          </dd>
-                        </div>
-                        <div className="py-2 flex justify-between gap-4">
-                          <dt className="text-slate-400">測試集夏普 (模型 vs Gamma)</dt>
-                          <dd className="font-mono-tabular text-right">
-                            <span className="text-sky-400 font-semibold">
-                              {cluster.testMetrics.sharpeRatio.toFixed(2)}
-                            </span>
-                            <span className="text-slate-500 mx-1">/</span>
-                            <span className="text-amber-400">
-                              {cluster.gammaOnClusterTest.sharpeRatio.toFixed(2)}
-                            </span>
-                          </dd>
-                        </div>
-                        <div className="py-2 flex justify-between gap-4">
-                          <dt className="text-slate-400">測試集累積報酬 (vs Gamma)</dt>
-                          <dd className="font-mono-tabular text-right">
-                            <span className="text-sky-400">
-                              {cluster.testMetrics.cumulativeReturnPct >= 0 ? '+' : ''}
-                              {cluster.testMetrics.cumulativeReturnPct.toFixed(2)}%
-                            </span>
-                            <span className="text-slate-500 mx-1">/</span>
-                            <span className="text-amber-400">
-                              {cluster.gammaOnClusterTest.cumulativeReturnPct >= 0 ? '+' : ''}
-                              {cluster.gammaOnClusterTest.cumulativeReturnPct.toFixed(2)}%
-                            </span>
-                          </dd>
-                        </div>
-                        <div className="py-2 flex justify-between gap-4">
-                          <dt className="text-slate-400">近期保留集夏普 (vs Gamma)</dt>
-                          <dd className="font-mono-tabular text-right">
-                            <span className="text-violet-400 font-semibold">
-                              {cluster.reserveMetrics.sharpeRatio.toFixed(2)}
-                            </span>
-                            <span className="text-slate-500 mx-1">/</span>
-                            <span className="text-amber-400">
-                              {cluster.gammaOnClusterReserve.sharpeRatio.toFixed(2)}
-                            </span>
-                          </dd>
-                        </div>
-                        {synth.modelPolicy && synth.gammaPolicy && (
-                          <div className="py-2 flex justify-between gap-4">
-                            <dt className="text-slate-400">測試期多 / 平 / 防守動作佔比</dt>
-                            <dd className="text-slate-200 font-mono-tabular text-right">
-                              {synth.modelPolicy.avgActionFreqPct.long.toFixed(0)}% /{' '}
-                              {synth.modelPolicy.avgActionFreqPct.cash.toFixed(0)}% /{' '}
-                              {synth.modelPolicy.avgActionFreqPct.defensive.toFixed(0)}%
-                            </dd>
-                          </div>
-                        )}
                       </dl>
-                    </div>
-
-                    <div className="space-y-2 pt-3 border-t border-slate-800/80">
-                      <div className="text-[11px] font-medium text-slate-300">實驗參數實證軌跡</div>
-                      <ul className="space-y-1.5 text-[11px] text-slate-400 leading-relaxed">
-                        {synth.drivers.map((d, idx) => (
-                          <li key={idx}>{d}</li>
-                        ))}
-                      </ul>
                     </div>
 
                     {liveData && (
@@ -756,7 +954,7 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
                 學術理論、分群診斷與四種統一 RL 架構參考文獻清單
               </h2>
               <p className="text-xs text-slate-400 mt-0.5">
-                涵蓋 K-Means / Silhouette 分群品質理論、Q-Learning、Double Q-Learning、Expected SARSA、PPO Actor-Critic 及台股公開資料來源
+                涵蓋分群演算法（K-Means / K-Means++ / Spherical Cosine / GMM-EM）與 Silhouette 理論、Q-Learning、Double Q-Learning、Expected SARSA、PPO Actor-Critic 及台股公開資料來源
               </p>
             </div>
           </div>

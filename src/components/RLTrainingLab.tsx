@@ -257,10 +257,10 @@ export const RLTrainingLab: React.FC<RLTrainingLabProps> = ({
           <div className="space-y-4">
             <div className="border-b border-slate-800/80 pb-3">
               <h2 className="text-sm font-semibold text-slate-100">
-                04. 統一強化學習架構與無洩漏時序切分
+                04. 強化學習實驗室（因子 B 對照 × 因子 C 架構）
               </h2>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                為確保對照實驗科學性，1～{clusteringConfig.k} 號模型與 Gamma 對照模型嚴格採用同一套選擇的 RL 架構與超參數
+              <p className="text-[11px] text-slate-400 mt-0.5 font-mono-tabular">
+                鎖定因子 A 分群，統一因子 C 架構同步訓練 1～{clusteringConfig.k} 號與全域 Gamma
               </p>
             </div>
 

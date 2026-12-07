@@ -22,10 +22,12 @@ import {
   CrossFactorJobStatus,
   DEFAULT_CLUSTERING_CONFIG,
   DataSyncStatus,
+  MarketFreshnessResponse,
   MarketUniverseResponse,
   RL_ARCHITECTURES,
   RealExperimentResult,
   TrainConfig,
+  evaluateH1Verdict,
 } from './shared/quantModel';
 import { OverviewSection } from './components/OverviewSection';
 import { ClusteringDiagnosticsSection } from './components/ClusteringDiagnosticsSection';
@@ -83,6 +85,7 @@ export default function App() {
 
   const [crossJob, setCrossJob] = useState<CrossFactorJobStatus | null>(null);
 
+  const [freshness, setFreshness] = useState<MarketFreshnessResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [trainingBusy, setTrainingBusy] = useState(false);
@@ -97,44 +100,69 @@ export default function App() {
     else setLoading(true);
     setErrorMsg(null);
 
-    try {
-      const [univRes, syncRes, expRes, crossRes] = await Promise.all([
-        fetch(`/api/market/universe${forceRefresh ? '?refresh=1' : ''}`),
-        fetch('/api/data/sync-status'),
-        fetch('/api/rl/latest'),
-        fetch('/api/rl/cross-matrix/status'),
-      ]);
-
-      const univData = await univRes.json();
-      if (!univRes.ok) throw new Error(univData.error || '無法取得台股即時資料');
-      setUniverse(univData as MarketUniverseResponse);
-
-      if (syncRes.ok) {
-        const syncData = await syncRes.json();
-        setSyncStatus(syncData as DataSyncStatus);
-      }
-
-      if (expRes.ok) {
-        const expData = (await expRes.json()) as RealExperimentResult;
-        setExperiment(expData);
-        if (expData.config?.clustering) {
-          setClusteringConfig(expData.config.clustering);
+    // Fire all four requests independently so whichever resolves first updates the UI immediately
+    const univPromise = fetch(`/api/market/universe${forceRefresh ? '?refresh=1' : ''}`)
+      .then(async (res) => {
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || '無法取得台股即時資料');
+        const parsed = data as MarketUniverseResponse;
+        setUniverse(parsed);
+        if (forceRefresh) {
+          setFreshness({
+            cachedTradeDate: parsed.meta.tradeDate,
+            latestMarketDate: parsed.meta.tradeDate,
+            expectedTaipeiDate: parsed.meta.tradeDate,
+            hasNewerDay: false,
+            checkedAt: new Date().toISOString(),
+            note: '已手動更新至最新交易日快照',
+          });
+        } else {
+          // Non-blocking daily freshness check in background
+          fetch('/api/market/check-freshness')
+            .then((fRes) => (fRes.ok ? fRes.json() : null))
+            .then((fData) => {
+              if (fData) setFreshness(fData as MarketFreshnessResponse);
+            })
+            .catch(() => undefined);
         }
-        if (expData.clusteringDiagnostics) {
-          setDiagnostics(expData.clusteringDiagnostics);
-        }
-      }
+      })
+      .catch((err) => {
+        setErrorMsg(err instanceof Error ? err.message : '資料同步失敗');
+      });
 
-      if (crossRes.ok) {
-        const crossData = (await crossRes.json()) as CrossFactorJobStatus;
-        setCrossJob(crossData);
-      }
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '資料同步失敗');
-    } finally {
-      setLoading(false);
-      setSyncing(false);
-    }
+    const syncPromise = fetch('/api/data/sync-status')
+      .then(async (res) => {
+        if (res.ok) setSyncStatus((await res.json()) as DataSyncStatus);
+      })
+      .catch(() => undefined);
+
+    const expPromise = fetch('/api/rl/latest')
+      .then(async (res) => {
+        if (res.ok) {
+          const expData = (await res.json()) as RealExperimentResult;
+          setExperiment(expData);
+          if (expData.config?.clustering) {
+            setClusteringConfig(expData.config.clustering);
+          }
+          if (expData.clusteringDiagnostics) {
+            setDiagnostics(expData.clusteringDiagnostics);
+          }
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        setLoading(false);
+      });
+
+    const crossPromise = fetch('/api/rl/cross-matrix/status')
+      .then(async (res) => {
+        if (res.ok) setCrossJob((await res.json()) as CrossFactorJobStatus);
+      })
+      .catch(() => undefined);
+
+    await Promise.allSettled([univPromise, syncPromise, expPromise, crossPromise]);
+    setLoading(false);
+    setSyncing(false);
   }, []);
 
   useEffect(() => {
@@ -338,17 +366,23 @@ export default function App() {
       ];
     const diag = experiment?.clusteringDiagnostics ?? diagnostics;
 
+    const h1Test = experiment
+      ? evaluateH1Verdict(experiment.overallClusterRLTest, experiment.overallGammaTest)
+      : null;
+    const h1Reserve = experiment
+      ? evaluateH1Verdict(experiment.overallClusterRLReserve, experiment.overallGammaReserve)
+      : null;
+
     const lines: string[] = [
-      `# 台股五年期歷史分群診斷、1～${kCount} 號模型策略歸因與交叉因子研究報告`,
+      `# TW-ClusterRL 三因子實證研究報告（分群方法 × 有無分群 H₁ × RL 架構）`,
       ``,
       `- 交易資料截止日：${tradeDate}`,
-      `- 統一實驗架構（1～${kCount} 號模型與 Gamma 共用）：${archName}`,
-      `- 分群設定：K=${kCount} 群 · ${algoMeta.label} · 距離=${experiment?.config.clustering.distanceMetric ?? clusteringConfig.distanceMetric} · 標準化=${experiment?.config.clustering.standardization ?? clusteringConfig.standardization} · 動能窗口=${experiment?.config.clustering.momentumWindowDays ?? clusteringConfig.momentumWindowDays}日`,
+      `- 因子 A（分群設定）：K=${kCount} 群 · ${algoMeta.label} · 距離=${experiment?.config.clustering.distanceMetric ?? clusteringConfig.distanceMetric} · 標準化=${experiment?.config.clustering.standardization ?? clusteringConfig.standardization} · 動能窗口=${experiment?.config.clustering.momentumWindowDays ?? clusteringConfig.momentumWindowDays}日`,
+      `- 因子 B（分群策略檢定 H₁）：1～${kCount} 號聚落分群模型 vs. 全市場不拆群 Gamma 模型`,
+      `- 因子 C（統一控制 RL 架構）：${archName}（η=${experiment?.config.learningRate ?? 0.045}, γ=${experiment?.config.gamma ?? 0.9}, 成本=${experiment?.config.txCostBps ?? 15} bps）`,
       `- 全市場上市櫃清單：${universe?.meta.totalCount ?? 0} 檔（上市 ${universe?.meta.twseCount ?? 0} / 上櫃 ${universe?.meta.tpexCount ?? 0}）`,
       `- 五年期訓練合格樣本：${experiment?.eligibleStockCount ?? 0} 檔（已排除掛牌未滿 ${experiment?.config.minTradingDays ?? 750} 交易日企業 ${experiment?.excludedStockCount ?? 0} 檔）`,
-      `- 訓練集 (${experiment?.config.trainPct ?? 60}%)：${experiment?.splitBoundaries.trainStart ?? ''} ~ ${experiment?.splitBoundaries.trainEnd ?? ''}（${experiment?.splitBoundaries.trainDays ?? 0} 日）`,
-      `- 測試集 (${experiment?.config.testPct ?? 25}%)：${experiment?.splitBoundaries.testStart ?? ''} ~ ${experiment?.splitBoundaries.testEnd ?? ''}（${experiment?.splitBoundaries.testDays ?? 0} 日）`,
-      `- 近期保留集 (${experiment?.config.reservePct ?? 15}%)：${experiment?.splitBoundaries.reserveStart ?? ''} ~ ${experiment?.splitBoundaries.reserveEnd ?? ''}（${experiment?.splitBoundaries.reserveDays ?? 0} 日）`,
+      `- 零資料洩漏切分：訓練集 ${experiment?.config.trainPct ?? 60}% (${experiment?.splitBoundaries.trainStart ?? ''} ~ ${experiment?.splitBoundaries.trainEnd ?? ''}) · 測試集 ${experiment?.config.testPct ?? 25}% (${experiment?.splitBoundaries.testStart ?? ''} ~ ${experiment?.splitBoundaries.testEnd ?? ''}) · 保留集 ${experiment?.config.reservePct ?? 15}% (${experiment?.splitBoundaries.reserveStart ?? ''} ~ ${experiment?.splitBoundaries.reserveEnd ?? ''})`,
       ``,
     ];
 
@@ -356,7 +390,7 @@ export default function App() {
       const bestElbowK =
         [...diag.elbowCurve].sort((a, b) => b.avgSilhouette - a.avgSilhouette)[0]?.k ??
         diag.config.k;
-      lines.push(`## 一、分群幾何品質與診斷指標`);
+      lines.push(`## 一、因子 A：分群幾何品質與診斷指標`);
       lines.push(`- 整體 Silhouette 係數：${diag.avgSilhouette.toFixed(4)}`);
       lines.push(`- Davies-Bouldin 指數：${diag.daviesBouldin.toFixed(4)}`);
       lines.push(
@@ -365,31 +399,34 @@ export default function App() {
       lines.push(``);
     }
 
-    lines.push(`## 二、整體樣本外實證結果（1～${kCount} 號分群模型 vs. Gamma 模型）`);
-    lines.push(
-      `- 測試集夏普比率：分群模型 **${experiment?.overallClusterRLTest.sharpeRatio.toFixed(2) ?? '--'}** vs. Gamma **${experiment?.overallGammaTest.sharpeRatio.toFixed(2) ?? '--'}**`
-    );
-    lines.push(
-      `- 測試集方向準確率：分群模型 **${experiment?.overallClusterRLTest.directionalAccuracy.toFixed(2) ?? '--'}%** vs. Gamma **${experiment?.overallGammaTest.directionalAccuracy.toFixed(2) ?? '--'}%**`
-    );
-    lines.push(
-      `- 近期保留集累積報酬：分群模型 **${experiment?.overallClusterRLReserve.cumulativeReturnPct.toFixed(2) ?? '--'}%** vs. Gamma **${experiment?.overallGammaReserve.cumulativeReturnPct.toFixed(2) ?? '--'}%**`
-    );
+    lines.push(`## 二、H₁ 假說檢定總結（因子 B：1～${kCount} 號分群模型 vs. 全域 Gamma）`);
+    if (experiment && h1Test && h1Reserve) {
+      lines.push(
+        `- 測試集（TEST）判決：**${h1Test.label}**｜夏普 ${experiment.overallClusterRLTest.sharpeRatio.toFixed(2)} vs. ${experiment.overallGammaTest.sharpeRatio.toFixed(2)}（Δ ${h1Test.sharpeDelta >= 0 ? '+' : ''}${h1Test.sharpeDelta.toFixed(2)}）｜累積報酬 ${experiment.overallClusterRLTest.cumulativeReturnPct >= 0 ? '+' : ''}${experiment.overallClusterRLTest.cumulativeReturnPct.toFixed(2)}% vs. ${experiment.overallGammaTest.cumulativeReturnPct >= 0 ? '+' : ''}${experiment.overallGammaTest.cumulativeReturnPct.toFixed(2)}%（Δ ${h1Test.returnDelta >= 0 ? '+' : ''}${h1Test.returnDelta.toFixed(2)}%）｜準確率 Δ ${h1Test.accDelta >= 0 ? '+' : ''}${h1Test.accDelta.toFixed(2)}%｜RMSE Δ ${h1Test.rmseReduction >= 0 ? '-' : '+'}${Math.abs(h1Test.rmseReduction).toFixed(3)}%`
+      );
+      lines.push(
+        `- 保留集（RESERVE）判決：**${h1Reserve.label}**｜夏普 ${experiment.overallClusterRLReserve.sharpeRatio.toFixed(2)} vs. ${experiment.overallGammaReserve.sharpeRatio.toFixed(2)}（Δ ${h1Reserve.sharpeDelta >= 0 ? '+' : ''}${h1Reserve.sharpeDelta.toFixed(2)}）｜累積報酬 ${experiment.overallClusterRLReserve.cumulativeReturnPct >= 0 ? '+' : ''}${experiment.overallClusterRLReserve.cumulativeReturnPct.toFixed(2)}% vs. ${experiment.overallGammaReserve.cumulativeReturnPct >= 0 ? '+' : ''}${experiment.overallGammaReserve.cumulativeReturnPct.toFixed(2)}%（Δ ${h1Reserve.returnDelta >= 0 ? '+' : ''}${h1Reserve.returnDelta.toFixed(2)}%）`
+      );
+    } else {
+      lines.push(`- 尚未完成樣本外實證運算。`);
+    }
     lines.push(``);
 
-    lines.push(`## 三、1～${kCount} 號分群模型明細與決策動作分佈`);
+    lines.push(`## 三、1～${kCount} 號分群模型明細與逐群 H₁ 判決`);
     lines.push(``);
 
     for (const c of experiment?.clusters ?? []) {
       const policy = experiment?.policySnapshots?.clusterModels.find(
         (m) => m.clusterId === c.clusterId
       );
+      const ch1Test = evaluateH1Verdict(c.testMetrics, c.gammaOnClusterTest);
+      const ch1Reserve = evaluateH1Verdict(c.reserveMetrics, c.gammaOnClusterReserve);
       lines.push(`### ${c.modelName}：${c.label}（${c.memberCount} 檔）`);
       lines.push(
-        `- 測試集表現：夏普 ${c.testMetrics.sharpeRatio.toFixed(2)} (Gamma: ${c.gammaOnClusterTest.sharpeRatio.toFixed(2)}) · 累積報酬 ${c.testMetrics.cumulativeReturnPct.toFixed(2)}% (Gamma: ${c.gammaOnClusterTest.cumulativeReturnPct.toFixed(2)}%) · 準確率 ${c.testMetrics.directionalAccuracy.toFixed(1)}%`
+        `- 測試集 H₁ 判決：${ch1Test.shortLabel}｜夏普 ${c.testMetrics.sharpeRatio.toFixed(2)} vs. ${c.gammaOnClusterTest.sharpeRatio.toFixed(2)}（Δ ${ch1Test.sharpeDelta >= 0 ? '+' : ''}${ch1Test.sharpeDelta.toFixed(2)}）· 報酬 ${c.testMetrics.cumulativeReturnPct.toFixed(2)}% vs. ${c.gammaOnClusterTest.cumulativeReturnPct.toFixed(2)}%（Δ ${ch1Test.returnDelta >= 0 ? '+' : ''}${ch1Test.returnDelta.toFixed(2)}%）`
       );
       lines.push(
-        `- 近期保留集表現：夏普 ${c.reserveMetrics.sharpeRatio.toFixed(2)} (Gamma: ${c.gammaOnClusterReserve.sharpeRatio.toFixed(2)}) · 累積報酬 ${c.reserveMetrics.cumulativeReturnPct.toFixed(2)}% (Gamma: ${c.gammaOnClusterReserve.cumulativeReturnPct.toFixed(2)}%)`
+        `- 近期保留集 H₁ 判決：${ch1Reserve.shortLabel}｜夏普 ${c.reserveMetrics.sharpeRatio.toFixed(2)} vs. ${c.gammaOnClusterReserve.sharpeRatio.toFixed(2)}（Δ ${ch1Reserve.sharpeDelta >= 0 ? '+' : ''}${ch1Reserve.sharpeDelta.toFixed(2)}）· 報酬 ${c.reserveMetrics.cumulativeReturnPct.toFixed(2)}% vs. ${c.gammaOnClusterReserve.cumulativeReturnPct.toFixed(2)}%`
       );
       if (policy) {
         lines.push(
@@ -401,13 +438,16 @@ export default function App() {
 
     if (crossJob?.result) {
       const cm = crossJob.result;
-      lines.push(`## 四、4 種 RL 架構 × ${cm.clusteringConfig.k} 聚落雙因子交叉實證矩陣`);
+      const cmAlgo = CLUSTERING_ALGORITHMS[cm.clusteringConfig.algorithm] ?? algoMeta;
       lines.push(
-        `- 最佳交叉組合：${cm.interactionStats.bestPairClusterName} × ${cm.interactionStats.bestPairArchName}（夏普 ${cm.interactionStats.bestPairSharpe.toFixed(2)}） · 全矩陣平均分群 Alpha：${cm.interactionStats.avgClusteringAlpha >= 0 ? '+' : ''}${cm.interactionStats.avgClusteringAlpha.toFixed(2)}`
+        `## 四、鎖定因子 A（${cmAlgo.label} K=${cm.clusteringConfig.k}）下的「因子 B (H₁) × 因子 C (4 種 RL 架構)」交叉實證矩陣`
+      );
+      lines.push(
+        `- 最佳交叉組合：${cm.interactionStats.bestPairClusterName} × ${cm.interactionStats.bestPairArchName}（夏普 ${cm.interactionStats.bestPairSharpe.toFixed(2)}） · 全矩陣平均 H₁ 超額夏普：${cm.interactionStats.avgClusteringAlpha >= 0 ? '+' : ''}${cm.interactionStats.avgClusteringAlpha.toFixed(2)}`
       );
       for (const b of cm.bestFitByCluster) {
         lines.push(
-          `- ${b.modelName}（${b.clusterLabel}）：最適配架構 ${b.bestArchName}（測試夏普 ${b.bestTestSharpe.toFixed(2)}，Alpha ${b.bestSharpeAlpha >= 0 ? '+' : ''}${b.bestSharpeAlpha.toFixed(2)}）`
+          `- ${b.modelName}（${b.clusterLabel}）：最適配架構 ${b.bestArchName}（測試夏普 ${b.bestTestSharpe.toFixed(2)}，H₁ Δ ${b.bestSharpeAlpha >= 0 ? '+' : ''}${b.bestSharpeAlpha.toFixed(2)}）`
         );
       }
       lines.push(``);
@@ -545,9 +585,17 @@ export default function App() {
           </div>
 
           <div className="hidden md:flex items-center gap-2 text-xs text-slate-400 font-mono-tabular whitespace-nowrap shrink-0">
-            <span>{universe ? universe.meta.sourceLabel : '連線同步中...'}</span>
+            <span>{universe ? universe.meta.sourceLabel : '讀取本地快取...'}</span>
             <span aria-hidden="true">·</span>
             <span>{universe?.meta.tradeDate ?? '----/--/--'}</span>
+            {freshness?.hasNewerDay && freshness.latestMarketDate && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-amber-400">
+                  可更新至 {freshness.latestMarketDate}
+                </span>
+              </>
+            )}
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
@@ -555,10 +603,19 @@ export default function App() {
               type="button"
               disabled={syncing}
               onClick={() => fetchAllInitial(true)}
-              className="px-3 py-1.5 text-xs font-medium bg-[#161F30] text-slate-200 border border-slate-700 rounded-md hover:border-slate-500 disabled:opacity-50 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              className={`px-3 py-1.5 text-xs font-medium rounded-md border disabled:opacity-50 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                freshness?.hasNewerDay
+                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/70 hover:bg-amber-500/25'
+                  : 'bg-[#161F30] text-slate-200 border-slate-700 hover:border-slate-500'
+              }`}
+              title={freshness?.note ?? '手動向 TWSE / TPEx 更新最新交易日收盤快照'}
             >
               <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin text-sky-400' : ''}`} />
-              <span className="hidden sm:inline">同步即時報價</span>
+              <span className="hidden sm:inline">
+                {freshness?.hasNewerDay && freshness.latestMarketDate
+                  ? `更新至 ${freshness.latestMarketDate}`
+                  : '同步最新報價'}
+              </span>
               <span className="sm:hidden">同步</span>
             </button>
             <button
@@ -587,14 +644,8 @@ export default function App() {
             </div>
           )}
 
-          {loading && !universe ? (
-            <div className="space-y-6">
-              <div className="h-56 bg-[#111827] border border-slate-800 rounded-lg animate-pulse" />
-              <div className="h-80 bg-[#111827] border border-slate-800 rounded-lg animate-pulse" />
-            </div>
-          ) : (
-            <>
-              {activeTab === 'overview' && (
+          <>
+            {activeTab === 'overview' && (
                 <OverviewSection
                   universe={universe}
                   experiment={experiment}
@@ -687,8 +738,7 @@ export default function App() {
                   syncStatus={syncStatus}
                 />
               )}
-            </>
-          )}
+          </>
         </main>
       </div>
     </div>

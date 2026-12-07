@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import {
   CLUSTER_PALETTE_10,
   ClusterFeatureKey,
@@ -1315,18 +1317,22 @@ export const DEFAULT_TRAIN_CONFIG: TrainConfig = {
   clustering: DEFAULT_CLUSTERING_CONFIG,
 };
 
+const RL_BUNDLE_CACHE_FILE = path.resolve(process.cwd(), '.cache', 'rl-latest-bundle.json');
+const CROSS_MATRIX_CACHE_FILE = path.resolve(process.cwd(), '.cache', 'rl-cross-matrix.json');
+
 interface TrainedBundle {
   result: RealExperimentResult;
   clusterAgents: UnifiedRLAgent[];
   gammaAgent: UnifiedRLAgent;
   featureMeans: number[];
   featureStds: number[];
-  preparedByCode: Map<string, PreparedStock>;
+  preparedByCode: Map<string, PreparedStock> | null;
 }
 
 let latestExperimentCache: RealExperimentResult | null = null;
 let latestTrainedBundle: TrainedBundle | null = null;
 let latestCrossMatrix: CrossFactorMatrixResult | null = null;
+let cachesHydrated = false;
 let crossJobState: CrossFactorJobStatus = {
   jobId: '',
   running: false,
@@ -1337,15 +1343,94 @@ let crossJobState: CrossFactorJobStatus = {
   result: null,
 };
 
+function hydrateRLCachesFromDisk(): void {
+  if (cachesHydrated) return;
+  cachesHydrated = true;
+
+  try {
+    if (fs.existsSync(RL_BUNDLE_CACHE_FILE)) {
+      const raw = fs.readFileSync(RL_BUNDLE_CACHE_FILE, 'utf8');
+      const parsed = JSON.parse(raw) as {
+        result?: RealExperimentResult;
+        clusterAgents?: UnifiedRLAgent[];
+        gammaAgent?: UnifiedRLAgent;
+        featureMeans?: number[];
+        featureStds?: number[];
+      };
+      if (
+        parsed?.result &&
+        Array.isArray(parsed.clusterAgents) &&
+        parsed.gammaAgent &&
+        Array.isArray(parsed.featureMeans) &&
+        Array.isArray(parsed.featureStds)
+      ) {
+        latestExperimentCache = parsed.result;
+        latestTrainedBundle = {
+          result: parsed.result,
+          clusterAgents: parsed.clusterAgents,
+          gammaAgent: parsed.gammaAgent,
+          featureMeans: parsed.featureMeans,
+          featureStds: parsed.featureStds,
+          preparedByCode: null,
+        };
+      }
+    }
+  } catch {
+    // Ignore corrupted bundle cache
+  }
+
+  try {
+    if (fs.existsSync(CROSS_MATRIX_CACHE_FILE)) {
+      const raw = fs.readFileSync(CROSS_MATRIX_CACHE_FILE, 'utf8');
+      const parsed = JSON.parse(raw) as CrossFactorMatrixResult;
+      if (parsed && Array.isArray(parsed.cells) && parsed.cells.length > 0) {
+        latestCrossMatrix = parsed;
+        if (!crossJobState.running && !crossJobState.result) {
+          crossJobState = {
+            ...crossJobState,
+            jobId: parsed.runId || 'cached_matrix',
+            result: parsed,
+          };
+        }
+      }
+    }
+  } catch {
+    // Ignore corrupted cross matrix cache
+  }
+}
+
+function saveRLBundleToDisk(bundle: Omit<TrainedBundle, 'preparedByCode'>): void {
+  try {
+    const dir = path.dirname(RL_BUNDLE_CACHE_FILE);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(RL_BUNDLE_CACHE_FILE, JSON.stringify(bundle));
+  } catch {
+    // Non-fatal disk write error
+  }
+}
+
+function saveCrossMatrixToDisk(matrix: CrossFactorMatrixResult): void {
+  try {
+    const dir = path.dirname(CROSS_MATRIX_CACHE_FILE);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(CROSS_MATRIX_CACHE_FILE, JSON.stringify(matrix));
+  } catch {
+    // Non-fatal disk write error
+  }
+}
+
 export function getLatestExperimentResult(): RealExperimentResult | null {
+  hydrateRLCachesFromDisk();
   return latestExperimentCache;
 }
 
 export function getLatestCrossFactorMatrix(): CrossFactorMatrixResult | null {
+  hydrateRLCachesFromDisk();
   return latestCrossMatrix;
 }
 
 export function getCrossFactorJobStatus(): CrossFactorJobStatus {
+  hydrateRLCachesFromDisk();
   return crossJobState;
 }
 
@@ -1887,6 +1972,13 @@ export async function runRealClusterVsGammaExperiment(
     featureStds,
     preparedByCode,
   };
+  saveRLBundleToDisk({
+    result,
+    clusterAgents: trained.clusterAgents,
+    gammaAgent: trained.gammaAgent,
+    featureMeans,
+    featureStds,
+  });
 
   return result;
 }
@@ -1896,6 +1988,7 @@ export async function traceStockDecisions(
   rawCode: string,
   split: 'TEST' | 'RESERVE'
 ): Promise<StockDecisionTraceResponse> {
+  hydrateRLCachesFromDisk();
   if (!latestTrainedBundle) {
     await runRealClusterVsGammaExperiment();
   }
@@ -1905,7 +1998,37 @@ export async function traceStockDecisions(
   }
 
   const code = String(rawCode ?? '').trim().toUpperCase();
-  const st = bundle.preparedByCode.get(code);
+  let st = bundle.preparedByCode?.get(code);
+  if (!st) {
+    // Reconstruct rows on demand for this single stock from cached 5Y bars (~1ms)
+    const stockRes = bundle.result.stockResults.find((s) => s.code === code);
+    const rec = getAllCachedSeries().find((r) => r.code === code);
+    if (stockRes && rec) {
+      const sb = bundle.result.splitBoundaries;
+      const rows = computeCausalProcessedRows(rec.bars, sb.trainEnd, sb.testEnd);
+      st = {
+        rec,
+        rows,
+        rawFeatures: {
+          annualVol: stockRes.trainAnnualVolPct,
+          momentum: stockRes.trainMom60dPct,
+          meanRet1d: 0,
+          maxDrawdown: stockRes.trainMaxDrawdownPct,
+          downsideVol: stockRes.trainDownsideVolPct,
+          trendR2: stockRes.trainTrendR2,
+        },
+        featureVec: [],
+        pcaX: stockRes.pcaX,
+        pcaY: stockRes.pcaY,
+        clusterId: stockRes.clusterId,
+        distAssigned: 0,
+        nearestAltClusterId: stockRes.nearestAltClusterId,
+        distNearestAlt: 0,
+        silhouette: stockRes.silhouette,
+      };
+    }
+  }
+
   if (!st) {
     throw new Error(`在目前訓練合格名單中找不到代號 ${code}（可能因上市日數不足未納入訓練）`);
   }
@@ -2277,6 +2400,7 @@ export async function startCrossFactorMatrixJob(
       };
 
       latestCrossMatrix = matrixResult;
+      saveCrossMatrixToDisk(matrixResult);
       crossJobState = {
         jobId,
         running: false,

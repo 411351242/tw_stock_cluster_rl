@@ -1,10 +1,12 @@
 import React from 'react';
 import { ArrowUpRight, ArrowDownRight, ChevronRight, RefreshCw } from 'lucide-react';
 import {
+  CLUSTERING_ALGORITHMS,
   DataSyncStatus,
   MarketUniverseResponse,
   RL_ARCHITECTURES,
   RealExperimentResult,
+  evaluateH1Verdict,
 } from '../shared/quantModel';
 
 interface OverviewSectionProps {
@@ -15,7 +17,14 @@ interface OverviewSectionProps {
   trainingBusy: boolean;
   onSelectClusterAndNavigate: (
     clusterId: number,
-    targetTab: 'clustering-diag' | 'clustering' | 'rl-lab' | 'attribution' | 'cross-matrix' | 'backtest' | 'nlp-citations'
+    targetTab:
+      | 'clustering-diag'
+      | 'clustering'
+      | 'rl-lab'
+      | 'attribution'
+      | 'cross-matrix'
+      | 'backtest'
+      | 'nlp-citations'
   ) => void;
 }
 
@@ -31,58 +40,132 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
   const testG = experiment?.overallGammaTest;
   const resC = experiment?.overallClusterRLReserve;
   const resG = experiment?.overallGammaReserve;
+
   const activeArch = experiment
     ? RL_ARCHITECTURES[experiment.config.rlArchitecture]
     : RL_ARCHITECTURES.TD_Q_LEARNING;
+  const activeAlgo = experiment
+    ? CLUSTERING_ALGORITHMS[experiment.config.clustering.algorithm]
+    : CLUSTERING_ALGORITHMS.KMEANS_QUANTILE;
   const kCount = experiment?.config.clustering.k ?? experiment?.clusters.length ?? 6;
 
-  const sharpeDelta = testC && testG ? testC.sharpeRatio - testG.sharpeRatio : 0;
-  const dirAccDelta = testC && testG ? testC.directionalAccuracy - testG.directionalAccuracy : 0;
-  const resRetDelta = resC && resG ? resC.cumulativeReturnPct - resG.cumulativeReturnPct : 0;
+  const h1Test = testC && testG ? evaluateH1Verdict(testC, testG) : null;
+  const h1Reserve = resC && resG ? evaluateH1Verdict(resC, resG) : null;
+
+  const winTestCount = (experiment?.clusters ?? []).filter(
+    (c) => c.testMetrics.sharpeRatio > c.gammaOnClusterTest.sharpeRatio
+  ).length;
+  const winReserveCount = (experiment?.clusters ?? []).filter(
+    (c) => c.reserveMetrics.sharpeRatio > c.gammaOnClusterReserve.sharpeRatio
+  ).length;
+
+  const sharpeDelta = h1Test?.sharpeDelta ?? 0;
+  const dirAccDelta = h1Test?.accDelta ?? 0;
+  const resRetDelta = h1Reserve?.returnDelta ?? 0;
 
   return (
-    <div className="space-y-8">
-      {/* Research Hero Thesis Banner */}
-      <section className="border border-slate-800/90 bg-[#111827] rounded-lg p-6 lg:p-8">
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-6 border-b border-slate-800/80">
-          <div className="max-w-3xl space-y-3">
+    <div className="space-y-6">
+      {/* Research Hero & 3-Factor Specification */}
+      <section className="border border-slate-800/90 bg-[#111827] rounded-lg p-6">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-5 border-b border-slate-800/80">
+          <div className="max-w-3xl space-y-2.5">
             <p className="text-xs font-medium tracking-wider text-sky-400">
-              01. 量化實證研究報告 · K={kCount} 可調分群（Silhouette {experiment?.clusteringDiagnostics.avgSilhouette.toFixed(3) ?? '--'}）· 統一架構 {activeArch.shortName}
+              01. 三因子實證研究總覽 · 因子 A ({activeAlgo.label} · K={kCount}) × 因子 B (先分群 vs Gamma) × 因子 C ({activeArch.shortName})
             </p>
-            <h1 className="text-2xl lg:text-3xl font-semibold text-slate-50 leading-snug">
-              在完全相同的強化學習架構下，依股價行為分群訓練 1～{kCount} 號模型能否超越全域 Gamma？
+            <h1 className="text-xl lg:text-2xl font-semibold text-slate-50 leading-snug">
+              H₁ 假說檢定：相同 RL 架構下，依股價行為分群訓練 1～{kCount} 號模型能否勝過全域 Gamma？
             </h1>
-            <p className="text-sm lg:text-[15px] text-slate-300 leading-relaxed">
-              系統從 TWSE 與 TPEx 取得全體上市櫃公司清單並排除掛牌日數不足之新企業，嚴格切分為「訓練集（{experiment?.config.trainPct ?? 60}%）／測試集（{experiment?.config.testPct ?? 25}%）／近期保留驗證集（{experiment?.config.reservePct ?? 15}%）」。分群參數與特徵權重可於訓練集自訂並檢驗 Elbow／Silhouette，Models 1～{kCount} 與 Gamma <strong className="text-slate-100">採用完全相同之 {activeArch.fullName}</strong>，並開放逐日決策歸因與四架構交叉因子檢定。
-            </p>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400 font-mono-tabular">
+              <span>因子 A 分群：{activeAlgo.label} (Silhouette {experiment?.clusteringDiagnostics.avgSilhouette.toFixed(3) ?? '--'})</span>
+              <span aria-hidden="true">·</span>
+              <span>因子 B 對照：1～{kCount} 號分群模型 vs. 全市場 Gamma</span>
+              <span aria-hidden="true">·</span>
+              <span>因子 C 架構：{activeArch.shortName} ({activeArch.citationRef})</span>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => onSelectClusterAndNavigate(0, 'clustering-diag')}
               className="px-3.5 py-2 text-xs font-medium bg-[#161F30] text-slate-200 border border-slate-700 rounded-md hover:border-sky-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              設定分群參數與診斷
+              調整因子 A 分群
             </button>
             <button
               type="button"
               onClick={() => onSelectClusterAndNavigate(0, 'attribution')}
               className="px-3.5 py-2 text-xs font-medium bg-[#161F30] text-slate-200 border border-slate-700 rounded-md hover:border-sky-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              模型決策權重與逐日追蹤
+              策略歸因與逐日追蹤
             </button>
             <button
               type="button"
               onClick={() => onSelectClusterAndNavigate(0, 'cross-matrix')}
               className="px-3.5 py-2 text-xs font-medium bg-sky-500 text-slate-950 rounded-md hover:bg-sky-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              4 架構交叉因子矩陣
+              因子 C 四架構矩陣
             </button>
           </div>
         </div>
 
+        {/* H1 Hypothesis Testing Verdict Strip */}
+        <div className="py-4 border-b border-slate-800/80 grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="bg-[#0D131F] border border-slate-800 rounded-md px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <div className="text-[11px] text-slate-400">測試集實證判決 (TEST · {experiment?.splitBoundaries.testDays ?? 0} 日)</div>
+              <div
+                className={`text-sm font-semibold ${
+                  h1Test?.status === 'supported'
+                    ? 'text-emerald-400'
+                    : h1Test?.status === 'rejected'
+                    ? 'text-rose-400'
+                    : 'text-amber-400'
+                }`}
+              >
+                {h1Test ? h1Test.label : '計算中...'}
+              </div>
+            </div>
+            <div className="text-right font-mono-tabular text-xs space-y-0.5">
+              <div className="text-slate-200">
+                夏普勝出 <span className="text-sky-400 font-semibold">{winTestCount}/{kCount} 群</span>
+              </div>
+              <div className="text-slate-400 text-[11px]">
+                ΔSharpe {sharpeDelta >= 0 ? '+' : ''}{sharpeDelta.toFixed(2)} · ΔReturn{' '}
+                {h1Test ? `${h1Test.returnDelta >= 0 ? '+' : ''}${h1Test.returnDelta.toFixed(1)}%` : '--'}
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-[#0D131F] border border-slate-800 rounded-md px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <div className="text-[11px] text-slate-400">近期保留集實證判決 (RESERVE · {experiment?.splitBoundaries.reserveDays ?? 0} 日)</div>
+              <div
+                className={`text-sm font-semibold ${
+                  h1Reserve?.status === 'supported'
+                    ? 'text-emerald-400'
+                    : h1Reserve?.status === 'rejected'
+                    ? 'text-rose-400'
+                    : 'text-amber-400'
+                }`}
+              >
+                {h1Reserve ? h1Reserve.label : '計算中...'}
+              </div>
+            </div>
+            <div className="text-right font-mono-tabular text-xs space-y-0.5">
+              <div className="text-slate-200">
+                夏普勝出 <span className="text-violet-400 font-semibold">{winReserveCount}/{kCount} 群</span>
+              </div>
+              <div className="text-slate-400 text-[11px]">
+                ΔSharpe {h1Reserve ? `${h1Reserve.sharpeDelta >= 0 ? '+' : ''}${h1Reserve.sharpeDelta.toFixed(2)}` : '--'} · ΔReturn{' '}
+                {resRetDelta >= 0 ? '+' : ''}{resRetDelta.toFixed(1)}%
+              </div>
+            </div>
+          </div>
+        </div>
+
         {/* 4-Column Real Experiment KPI Strip */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-6 pt-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-6 pt-5">
           <div className="space-y-1.5">
             <p className="text-xs text-slate-400">五年期實盤訓練母體（已排除新股）</p>
             <div className="flex items-baseline gap-2.5">
@@ -92,16 +175,16 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
                   : (experiment?.eligibleStockCount ?? 0).toLocaleString()}
               </span>
               <span className="text-xs text-slate-400 font-mono-tabular">
-                檔合格 / 已快取 {syncStatus?.cachedCount ?? experiment?.totalCachedStocks ?? 0} 檔
+                檔合格 / 快取 {syncStatus?.cachedCount ?? experiment?.totalCachedStocks ?? 0} 檔
               </span>
             </div>
             <p className="text-xs text-slate-400 font-mono-tabular">
-              上市櫃總清單 {universe?.meta.totalCount ?? syncStatus?.totalUniverse ?? 0} 檔 · 已排除新股 {experiment?.excludedStockCount ?? 0} 檔
+              上市櫃 {universe?.meta.totalCount ?? syncStatus?.totalUniverse ?? 0} 檔 · 已排除 {experiment?.excludedStockCount ?? 0} 檔
             </p>
           </div>
 
           <div className="space-y-1.5 sm:border-l sm:border-slate-800/80 sm:pl-6">
-            <p className="text-xs text-slate-400">測試集夏普比率（1~6號 vs Gamma）</p>
+            <p className="text-xs text-slate-400">測試集夏普比率（1～{kCount} 號 vs Gamma）</p>
             <div className="flex items-baseline gap-2.5">
               <span className="text-2xl font-semibold text-sky-400 font-mono-tabular">
                 {testC ? testC.sharpeRatio.toFixed(2) : '--'}
@@ -121,12 +204,12 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
               </span>
             </div>
             <p className="text-xs text-slate-400 font-mono-tabular">
-              對照組 Gamma 測試集夏普：{testG ? testG.sharpeRatio.toFixed(2) : '--'}
+              Gamma 對照夏普：{testG ? testG.sharpeRatio.toFixed(2) : '--'}
             </p>
           </div>
 
           <div className="space-y-1.5 xl:border-l xl:border-slate-800/80 xl:pl-6">
-            <p className="text-xs text-slate-400">測試集方向準確率對比</p>
+            <p className="text-xs text-slate-400">測試集方向準確率（1～{kCount} 號 vs Gamma）</p>
             <div className="flex items-baseline gap-2.5">
               <span className="text-2xl font-semibold text-slate-50 font-mono-tabular">
                 {testC ? `${testC.directionalAccuracy.toFixed(1)}%` : '--'}
@@ -141,12 +224,13 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
               </span>
             </div>
             <p className="text-xs text-slate-400 font-mono-tabular">
-              Gamma 準確率：{testG ? `${testG.directionalAccuracy.toFixed(1)}%` : '--'} · 期間 {experiment?.splitBoundaries.testDays ?? 0} 日
+              Gamma 準確率：{testG ? `${testG.directionalAccuracy.toFixed(1)}%` : '--'} · RMSE 差{' '}
+              {h1Test ? `${h1Test.rmseReduction >= 0 ? '-' : '+'}${Math.abs(h1Test.rmseReduction).toFixed(3)}%` : '--'}
             </p>
           </div>
 
           <div className="space-y-1.5 sm:border-l sm:border-slate-800/80 sm:pl-6">
-            <p className="text-xs text-slate-400">近期保留集累積報酬（1~6號 vs Gamma）</p>
+            <p className="text-xs text-slate-400">近期保留集累積報酬（1～{kCount} 號 vs Gamma）</p>
             <div className="flex items-baseline gap-2.5">
               <span className="text-2xl font-semibold text-amber-400 font-mono-tabular">
                 {resC ? `${resC.cumulativeReturnPct >= 0 ? '+' : ''}${resC.cumulativeReturnPct.toFixed(1)}%` : '--'}
@@ -156,34 +240,34 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
                   resRetDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'
                 }`}
               >
-                超額 {resRetDelta >= 0 ? '+' : ''}
+                Δ {resRetDelta >= 0 ? '+' : ''}
                 {resRetDelta.toFixed(1)}%
               </span>
             </div>
             <p className="text-xs text-slate-400 font-mono-tabular">
-              Gamma 近期保留報酬：{resG ? `${resG.cumulativeReturnPct >= 0 ? '+' : ''}${resG.cumulativeReturnPct.toFixed(1)}%` : '--'}
+              Gamma 保留報酬：{resG ? `${resG.cumulativeReturnPct >= 0 ? '+' : ''}${resG.cumulativeReturnPct.toFixed(1)}%` : '--'}
             </p>
           </div>
         </div>
       </section>
 
-      {/* Real Model 1-6 vs Gamma Matrix */}
+      {/* Per-Cluster H1 Verdict Table */}
       <section className="border border-slate-800/90 bg-[#111827] rounded-lg overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-semibold text-slate-100">
-              真實訓練結果：1～{kCount} 號分群模型 vs. 全市場對照組 Gamma 模型
+              各聚落 H₁ 檢定明細：1～{kCount} 號分群模型 vs. 全市場對照組 Gamma
             </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
+            <p className="text-xs text-slate-400 mt-0.5 font-mono-tabular">
               {experiment
-                ? `訓練區間 ${experiment.splitBoundaries.trainStart}~${experiment.splitBoundaries.trainEnd} · 測試區間 ${experiment.splitBoundaries.testStart}~${experiment.splitBoundaries.testEnd} · 近期保留 ${experiment.splitBoundaries.reserveStart}~${experiment.splitBoundaries.reserveEnd}`
+                ? `因子 A：${activeAlgo.label} (K=${kCount}) · 因子 C：${activeArch.shortName} · 斜線前為分群模型，後為 Gamma`
                 : '正在載入真實五年期序列實驗結果...'}
             </p>
           </div>
           {trainingBusy && (
             <span className="inline-flex items-center gap-1.5 text-xs text-sky-400 whitespace-nowrap shrink-0">
               <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-              真實訓練計算中...
+              訓練計算中...
             </span>
           )}
         </div>
@@ -192,24 +276,21 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-800/90 bg-[#0D131F] text-[11px] font-medium text-slate-400">
-                <th className="py-3 px-4 whitespace-nowrap">模型與聚落（訓練集 K-Means）</th>
-                <th className="py-3 px-3 text-right whitespace-nowrap">成分股數</th>
-                <th className="py-3 px-3 text-right whitespace-nowrap">訓練集波動 / 動能</th>
-                <th className="py-3 px-3 text-right whitespace-nowrap">測試集夏普 (vs Gamma)</th>
-                <th className="py-3 px-3 text-right whitespace-nowrap">測試集報酬 (vs Gamma)</th>
-                <th className="py-3 px-3 text-right whitespace-nowrap">保留集夏普 (vs Gamma)</th>
-                <th className="py-3 px-3 text-right whitespace-nowrap">測試準確率</th>
+                <th className="py-3 px-4 whitespace-nowrap">聚落模型（{activeAlgo.label}）</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">檔數</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">波動 / 動能</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">測試夏普 (C / G)</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">測試報酬 (C / G)</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">保留夏普 (C / G)</th>
+                <th className="py-3 px-3 text-center whitespace-nowrap">測試集 H₁ 判決</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">檢視</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70 text-xs">
               {(experiment?.clusters ?? []).map((c) => {
-                const winTest = c.testMetrics.sharpeRatio >= c.gammaOnClusterTest.sharpeRatio;
+                const v = evaluateH1Verdict(c.testMetrics, c.gammaOnClusterTest);
                 return (
-                  <tr
-                    key={c.clusterId}
-                    className="hover:bg-[#161F30]/80 transition-colors"
-                  >
+                  <tr key={c.clusterId} className="hover:bg-[#161F30]/80 transition-colors">
                     <td className="py-3 px-4">
                       <div className="flex items-center gap-2.5">
                         <span
@@ -221,21 +302,21 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
                           <div className="font-medium text-slate-100">
                             {c.modelName} · {c.label}
                           </div>
-                          <div className="text-[11px] text-slate-400 mt-0.5">
-                            代表標的：{c.representativeStocks.slice(0, 4).map((r) => `${r.code} ${r.name}`).join('、')}
+                          <div className="text-[11px] text-slate-400 mt-0.5 font-mono-tabular">
+                            {c.representativeStocks.slice(0, 4).map((r) => `${r.code} ${r.name}`).join(' · ')}
                           </div>
                         </div>
                       </div>
                     </td>
                     <td className="py-3 px-3 text-right font-mono-tabular text-slate-200 whitespace-nowrap">
-                      {c.memberCount} 檔
+                      {c.memberCount}
                     </td>
                     <td className="py-3 px-3 text-right font-mono-tabular text-slate-300 whitespace-nowrap">
                       {c.centroid.annualVolPct.toFixed(1)}% / {c.centroid.momentum60dPct >= 0 ? '+' : ''}
                       {c.centroid.momentum60dPct.toFixed(1)}%
                     </td>
                     <td className="py-3 px-3 text-right font-mono-tabular whitespace-nowrap">
-                      <span className={winTest ? 'text-sky-400 font-semibold' : 'text-slate-200'}>
+                      <span className={v.sharpeDelta >= 0 ? 'text-sky-400 font-semibold' : 'text-slate-200'}>
                         {c.testMetrics.sharpeRatio.toFixed(2)}
                       </span>
                       <span className="text-slate-500 mx-1">/</span>
@@ -261,7 +342,7 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
                       </span>
                     </td>
                     <td className="py-3 px-3 text-right font-mono-tabular whitespace-nowrap">
-                      <span className="text-sky-400 font-semibold">
+                      <span className="text-violet-400 font-semibold">
                         {c.reserveMetrics.sharpeRatio.toFixed(2)}
                       </span>
                       <span className="text-slate-500 mx-1">/</span>
@@ -269,10 +350,18 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
                         {c.gammaOnClusterReserve.sharpeRatio.toFixed(2)}
                       </span>
                     </td>
-                    <td className="py-3 px-3 text-right font-mono-tabular text-slate-200 whitespace-nowrap">
-                      {c.testMetrics.directionalAccuracy.toFixed(1)}%
-                      <span className="text-slate-500 ml-1">
-                        ({c.gammaOnClusterTest.directionalAccuracy.toFixed(1)}%)
+                    <td className="py-3 px-3 text-center font-mono-tabular whitespace-nowrap">
+                      <span
+                        className={
+                          v.status === 'supported'
+                            ? 'text-emerald-400 font-medium'
+                            : v.status === 'rejected'
+                            ? 'text-rose-400 font-medium'
+                            : 'text-amber-400 font-medium'
+                        }
+                      >
+                        {v.shortLabel} ({v.sharpeDelta >= 0 ? '+' : ''}
+                        {v.sharpeDelta.toFixed(2)})
                       </span>
                     </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
@@ -281,7 +370,7 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
                         onClick={() => onSelectClusterAndNavigate(c.clusterId, 'backtest')}
                         className="inline-flex items-center gap-1 text-xs text-sky-400 hover:text-sky-300 transition-colors cursor-pointer"
                       >
-                        對比曲線
+                        回測對比
                         <ChevronRight className="w-3.5 h-3.5" />
                       </button>
                     </td>
@@ -291,68 +380,62 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
             </tbody>
           </table>
         </div>
-        <div className="px-6 py-2.5 border-t border-slate-800/80 bg-[#0D131F] text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
-          <span>統一演算法控制變因：1～{kCount} 號與 Gamma 皆採用 {activeArch.fullName}，權重凍結後於樣本外逐日回測。</span>
-          <span>前值為 1～{kCount} 號分群模型，斜線後／括號內為對照組 Gamma 模型。</span>
-        </div>
       </section>
 
-      {/* Chronological Split Architecture & Leakage Prevention Explanation */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        <div className="lg:col-span-7 border border-slate-800/90 bg-[#111827] rounded-lg p-6 space-y-4">
-          <h2 className="text-base font-semibold text-slate-100">
-            實驗設計與嚴格零資料洩漏（Zero-Leakage）流程說明
+      {/* Compact Visual Zero-Leakage Chronological Timeline Bar */}
+      <section className="border border-slate-800/90 bg-[#111827] rounded-lg p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-slate-100">
+            零資料洩漏三段時間軸與樣本過濾門檻（&ge; {experiment?.config.minTradingDays ?? 750} 交易日）
           </h2>
-          <div className="space-y-3 text-sm text-slate-300 leading-relaxed">
-            <p>
-              為確保分群結果與強化學習策略在未來盤勢的真實有效性，本平台將五年期日線嚴格依交易日曆劃分為三個不重疊時段：<strong className="text-slate-100">訓練集（約 2.5~3 年）</strong>用於計算標準化參數、執行自訂聚落分群（K={kCount}）並逐檔路徑更新 1～{kCount} 號與 Gamma 權重；<strong className="text-slate-100">測試集（約 1 年）</strong>用於樣本外評估；<strong className="text-slate-100">保留驗證集（最近 6 個月）</strong>則完全留存至最後驗證近期市場結構轉折。
-            </p>
-            <p>
-              此外，任何交易歷史日數少於門檻（預設 750 交易日）之剛成立或新掛牌企業均在實驗前自動排除，避免短天期雜訊扭曲聚落中心或產生不對等時序比較。
-            </p>
-          </div>
+          <span className="text-xs text-slate-400 font-mono-tabular">
+            合格納入 {experiment?.eligibleStockCount ?? 0} 檔 · 已排除新股 {experiment?.excludedStockCount ?? 0} 檔
+          </span>
         </div>
 
-        <div className="lg:col-span-5 border border-slate-800/90 bg-[#111827] rounded-lg p-6 flex flex-col justify-between space-y-4">
-          <div className="space-y-3">
-            <h2 className="text-base font-semibold text-slate-100">
-              目前三段式時間軸切分狀態
-            </h2>
-            {experiment ? (
-              <div className="space-y-2.5 text-xs font-mono-tabular">
-                <div className="p-3 bg-[#0D131F] border border-slate-800 rounded-md flex items-center justify-between">
-                  <div>
-                    <div className="text-sky-400 font-sans font-medium">訓練集 (TRAIN · {experiment.config.trainPct}%)</div>
-                    <div className="text-slate-400 mt-0.5">
-                      {experiment.splitBoundaries.trainStart} → {experiment.splitBoundaries.trainEnd}
-                    </div>
+        {experiment ? (
+          <>
+            <div className="w-full h-2.5 rounded overflow-hidden flex border border-slate-800 bg-[#090D16]">
+              <div className="bg-sky-500 h-full" style={{ width: `${experiment.config.trainPct}%` }} />
+              <div className="bg-amber-500 h-full" style={{ width: `${experiment.config.testPct}%` }} />
+              <div className="bg-violet-500 h-full" style={{ width: `${experiment.config.reservePct}%` }} />
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs font-mono-tabular">
+              <div className="p-3 bg-[#0D131F] border border-slate-800 rounded-md flex items-center justify-between">
+                <div>
+                  <div className="text-sky-400 font-sans font-medium">TRAIN ({experiment.config.trainPct}%) · 分群與訓練</div>
+                  <div className="text-slate-400 mt-0.5">
+                    {experiment.splitBoundaries.trainStart} → {experiment.splitBoundaries.trainEnd}
                   </div>
-                  <span className="text-slate-200">{experiment.splitBoundaries.trainDays} 交易日</span>
                 </div>
-                <div className="p-3 bg-[#0D131F] border border-slate-800 rounded-md flex items-center justify-between">
-                  <div>
-                    <div className="text-amber-400 font-sans font-medium">測試集 (TEST · {experiment.config.testPct}%)</div>
-                    <div className="text-slate-400 mt-0.5">
-                      {experiment.splitBoundaries.testStart} → {experiment.splitBoundaries.testEnd}
-                    </div>
-                  </div>
-                  <span className="text-slate-200">{experiment.splitBoundaries.testDays} 交易日</span>
-                </div>
-                <div className="p-3 bg-[#0D131F] border border-slate-800 rounded-md flex items-center justify-between">
-                  <div>
-                    <div className="text-violet-400 font-sans font-medium">近期保留集 (RESERVE · {experiment.config.reservePct}%)</div>
-                    <div className="text-slate-400 mt-0.5">
-                      {experiment.splitBoundaries.reserveStart} → {experiment.splitBoundaries.reserveEnd}
-                    </div>
-                  </div>
-                  <span className="text-slate-200">{experiment.splitBoundaries.reserveDays} 交易日</span>
-                </div>
+                <span className="text-slate-200">{experiment.splitBoundaries.trainDays} 日</span>
               </div>
-            ) : (
-              <div className="text-xs text-slate-400">正在計算時間軸邊界...</div>
-            )}
-          </div>
-        </div>
+
+              <div className="p-3 bg-[#0D131F] border border-slate-800 rounded-md flex items-center justify-between">
+                <div>
+                  <div className="text-amber-400 font-sans font-medium">TEST ({experiment.config.testPct}%) · 凍結權重驗證</div>
+                  <div className="text-slate-400 mt-0.5">
+                    {experiment.splitBoundaries.testStart} → {experiment.splitBoundaries.testEnd}
+                  </div>
+                </div>
+                <span className="text-slate-200">{experiment.splitBoundaries.testDays} 日</span>
+              </div>
+
+              <div className="p-3 bg-[#0D131F] border border-slate-800 rounded-md flex items-center justify-between">
+                <div>
+                  <div className="text-violet-400 font-sans font-medium">RESERVE ({experiment.config.reservePct}%) · 近期轉折複驗</div>
+                  <div className="text-slate-400 mt-0.5">
+                    {experiment.splitBoundaries.reserveStart} → {experiment.splitBoundaries.reserveEnd}
+                  </div>
+                </div>
+                <span className="text-slate-200">{experiment.splitBoundaries.reserveDays} 日</span>
+              </div>
+            </div>
+          </>
+        ) : (
+          <div className="text-xs text-slate-400">正在計算時間軸邊界...</div>
+        )}
       </section>
     </div>
   );

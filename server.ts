@@ -4,11 +4,17 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
 import {
+  CLUSTERING_ALGORITHMS,
   MarketType,
   NLPSummaryResponse,
   RL_ARCHITECTURES,
+  evaluateH1Verdict,
 } from './src/shared/quantModel.ts';
-import { getMarketUniverse, getStockHistory } from './server/twseService.ts';
+import {
+  checkMarketFreshness,
+  getMarketUniverse,
+  getStockHistory,
+} from './server/twseService.ts';
 import {
   ensurePrioritySeedCached,
   getStockTimeSeriesDetail,
@@ -49,7 +55,7 @@ function getGeminiClient(): GoogleGenAI {
   });
 }
 
-// Fetch merged TWSE + TPEx universe with cluster assignments
+// Fetch merged TWSE + TPEx universe with cluster assignments (disk-cached, refreshes only on forceRefresh)
 app.get('/api/market/universe', async (req, res) => {
   try {
     const forceRefresh = req.query.refresh === '1';
@@ -57,6 +63,17 @@ app.get('/api/market/universe', async (req, res) => {
     res.json(data);
   } catch (err) {
     const message = err instanceof Error ? err.message : '無法取得台股上市櫃即時行情';
+    res.status(502).json({ error: message });
+  }
+});
+
+// Lightweight daily closing-date check (compares disk cache tradeDate vs TWSE latest date)
+app.get('/api/market/check-freshness', async (_req, res) => {
+  try {
+    const freshness = await checkMarketFreshness();
+    res.json(freshness);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : '無法檢查交易所最新交易日';
     res.status(502).json({ error: message });
   }
 });
@@ -105,10 +122,16 @@ app.post('/api/nlp/summarize', async (req, res) => {
     }
 
     const archMeta = RL_ARCHITECTURES[experiment.config.rlArchitecture] ?? RL_ARCHITECTURES.TD_Q_LEARNING;
+    const algoMeta =
+      CLUSTERING_ALGORITHMS[experiment.config.clustering.algorithm] ??
+      CLUSTERING_ALGORITHMS.KMEANS_QUANTILE;
+    const h1Test = evaluateH1Verdict(cluster.testMetrics, cluster.gammaOnClusterTest);
+    const h1Reserve = evaluateH1Verdict(cluster.reserveMetrics, cluster.gammaOnClusterReserve);
+
     const crossMatrix = getLatestCrossFactorMatrix();
     const bestFitRow = crossMatrix?.bestFitByCluster.find((b) => b.clusterId === cluster.clusterId);
     const crossInfoLine = bestFitRow
-      ? `交叉因子實證：在 4 種統一 RL 架構比較中，此群集最適合「${bestFitRow.bestArchName}」（測試集夏普 ${bestFitRow.bestTestSharpe}，較 Gamma ${bestFitRow.gammaBestSharpe} 超額 ${bestFitRow.bestSharpeAlpha >= 0 ? '+' : ''}${bestFitRow.bestSharpeAlpha}）。`
+      ? `因子 C（交叉檢定）最適配架構：「${bestFitRow.bestArchName}」（測試夏普 ${bestFitRow.bestTestSharpe} vs Gamma ${bestFitRow.gammaBestSharpe}，Δ=${bestFitRow.bestSharpeAlpha >= 0 ? '+' : ''}${bestFitRow.bestSharpeAlpha}）。`
       : '';
 
     const safeTradeDate =
@@ -124,34 +147,30 @@ app.post('/api/nlp/summarize', async (req, res) => {
       : cluster.representativeStocks.map((s) => `${s.code} ${s.name}`).join('、');
 
     const ai = getGeminiClient();
-    const prompt = `請針對以下台股五年期真實歷史軌跡分群與「1~${experiment.config.clustering.k}號模型 vs. Gamma 對照模型」之強化學習實測結果，產出一份嚴謹的量化研究 NLP 特徵歸納與學術引文格式：
+    const prompt = `請針對台股「因子 A（分群方法）× 因子 B（先分群 vs. 全域 Gamma，H₁ 檢定）× 因子 C（RL 架構）」之實測結果，產出精煉的繁體中文假說檢定歸納與引文：
 
-分群演算法設定：${experiment.config.clustering.algorithm}（K=${experiment.config.clustering.k}，距離 ${experiment.config.clustering.distanceMetric}，動能視窗 ${experiment.config.clustering.momentumWindowDays}日），全市場平均 Silhouette=${experiment.clusteringDiagnostics.avgSilhouette}，本群 Silhouette=${cluster.centroid.avgSilhouette}。
-模型代號與聚落標籤：${cluster.modelName} · ${cluster.label}
-統一控制實驗架構（1~${experiment.config.clustering.k}號與對照組 Gamma 皆完全相同）：${archMeta.fullName}（${archMeta.citationRef}）
-訓練集期間（計算分群與更新權重，零洩漏）：${experiment.splitBoundaries.trainStart} ~ ${experiment.splitBoundaries.trainEnd}（${experiment.splitBoundaries.trainDays} 日，${experiment.config.trainPct}%）
-測試集期間：${experiment.splitBoundaries.testStart} ~ ${experiment.splitBoundaries.testEnd}（${experiment.splitBoundaries.testDays} 日，${experiment.config.testPct}%）
-近期保留集期間：${experiment.splitBoundaries.reserveStart} ~ ${experiment.splitBoundaries.reserveEnd}（${experiment.splitBoundaries.reserveDays} 日，${experiment.config.reservePct}%）
-群內成分股數：${cluster.memberCount} 檔（代表標的：${safeMovers}）
-訓練集軌跡平均特徵：年化波動率 ${cluster.centroid.annualVolPct}%、${experiment.config.clustering.momentumWindowDays}日動能 ${cluster.centroid.momentum60dPct}%、最大回撤 ${cluster.centroid.maxDrawdownPct}%、趨勢線性度 R²=${cluster.centroid.trendR2}
-【測試集實測對比】${cluster.modelName}（夏普 ${cluster.testMetrics.sharpeRatio}、累積報酬 ${cluster.testMetrics.cumulativeReturnPct}%、方向準確率 ${cluster.testMetrics.directionalAccuracy}%、RMSE ${cluster.testMetrics.rmsePct}%）vs. 對照組 Gamma（夏普 ${cluster.gammaOnClusterTest.sharpeRatio}、累積報酬 ${cluster.gammaOnClusterTest.cumulativeReturnPct}%、方向準確率 ${cluster.gammaOnClusterTest.directionalAccuracy}%、RMSE ${cluster.gammaOnClusterTest.rmsePct}%）
-【近期保留集實測對比】${cluster.modelName}（夏普 ${cluster.reserveMetrics.sharpeRatio}、累積報酬 ${cluster.reserveMetrics.cumulativeReturnPct}%）vs. 對照組 Gamma（夏普 ${cluster.gammaOnClusterReserve.sharpeRatio}、累積報酬 ${cluster.gammaOnClusterReserve.cumulativeReturnPct}%）
+聚落標的：${cluster.modelName} · ${cluster.label}（${cluster.memberCount} 檔，代表：${safeMovers}）
+因子 A（分群方法）：${algoMeta.label}（K=${experiment.config.clustering.k}，距離 ${experiment.config.clustering.distanceMetric}，標準化 ${experiment.config.clustering.standardization}，動能視窗 ${experiment.config.clustering.momentumWindowDays}日），全市場 Silhouette=${experiment.clusteringDiagnostics.avgSilhouette}，本群 Silhouette=${cluster.centroid.avgSilhouette}
+因子 C（RL 架構，1～${experiment.config.clustering.k} 號與 Gamma 相同）：${archMeta.fullName}（${archMeta.citationRef}）
+訓練集（${experiment.config.trainPct}%）：${experiment.splitBoundaries.trainStart}~${experiment.splitBoundaries.trainEnd}，特徵均值：波動 ${cluster.centroid.annualVolPct}%、動能 ${cluster.centroid.momentum60dPct}%、回撤 ${cluster.centroid.maxDrawdownPct}%、R²=${cluster.centroid.trendR2}
+因子 B 測試集檢定（${experiment.splitBoundaries.testStart}~${experiment.splitBoundaries.testEnd}）：${h1Test.label}｜${cluster.modelName}（夏普 ${cluster.testMetrics.sharpeRatio}、報酬 ${cluster.testMetrics.cumulativeReturnPct}%、準確率 ${cluster.testMetrics.directionalAccuracy}%、RMSE ${cluster.testMetrics.rmsePct}%）vs Gamma（夏普 ${cluster.gammaOnClusterTest.sharpeRatio}、報酬 ${cluster.gammaOnClusterTest.cumulativeReturnPct}%、準確率 ${cluster.gammaOnClusterTest.directionalAccuracy}%、RMSE ${cluster.gammaOnClusterTest.rmsePct}%）
+因子 B 保留集檢定（${experiment.splitBoundaries.reserveStart}~${experiment.splitBoundaries.reserveEnd}）：${h1Reserve.label}｜${cluster.modelName}（夏普 ${cluster.reserveMetrics.sharpeRatio}、報酬 ${cluster.reserveMetrics.cumulativeReturnPct}%）vs Gamma（夏普 ${cluster.gammaOnClusterReserve.sharpeRatio}、報酬 ${cluster.gammaOnClusterReserve.cumulativeReturnPct}%）
 ${crossInfoLine}
-當日快照平均漲跌幅參考：${Number(avgChangePct ?? 0).toFixed(2)}%（基準日 ${safeTradeDate}）
+基準日 ${safeTradeDate} 快照平均漲跌：${Number(avgChangePct ?? 0).toFixed(2)}%
 
-請以客觀嚴謹的繁體中文量化研究口吻回覆 JSON（不可誇大負數為正數，若 Gamma 或該群表現較弱應如實分析其市場結構原因）：
-1. executiveSummary: 約 160~220 字，闡述在「K=${experiment.config.clustering.k} 分群與統一架構（${archMeta.shortName}）」之前提下，該聚落股價行為特性、分群分離品質（Silhouette）與 ${cluster.modelName} 相較 Gamma 模型於測試集及近期保留集之實證差異。
-2. regimeDrivers: 3 點簡潔精準的量化行為歸因條列（需結合波動率、動能、線性度與統一架構／交叉因子適配性）。
-3. riskNote: 1 句核心結構轉換或樣本外風險提醒。
-4. formattedCitationAPA: 針對本次「台股五年期股價行為分群與統一架構 ${archMeta.shortName} 強化學習對照實驗（含 ${safeTradeDate} TWSE/TPEx 與 Yahoo Finance 日線）」產生標準 APA 第七版格式引文。
-5. formattedCitationIEEE: 針對同實驗資料產生標準 IEEE 格式引文。`;
+請回覆 JSON（嚴禁誇大或掩飾負向差值）：
+1. executiveSummary: 約 100~140 字，以 H₁ 假說檢定判決為主軸，直接說明在鎖定因子 A（${algoMeta.label}, K=${experiment.config.clustering.k}）與因子 C（${archMeta.shortName}）下，測試集與保留集 H₁（先分群是否勝過 Gamma）的具體結論與三因子成因。不要寫冗餘前言。
+2. regimeDrivers: 3 點簡潔歸因（依序對應因子 A 邊界結構、因子 B 策略權重差異、因子 C 架構適配性，每點 ≤ 35 字）。
+3. riskNote: 1 句核心結構偏移或樣本外風險提醒（≤ 45 字）。
+4. formattedCitationAPA: 標準 APA 第七版格式引文（含 ${algoMeta.label}、${archMeta.shortName} 及 ${safeTradeDate} TWSE/TPEx/Yahoo Finance 資料）。
+5. formattedCitationIEEE: 同實驗標準 IEEE 格式引文。`;
 
     const response = await ai.models.generateContent({
       model: 'gemini-4-hydrogen',
       contents: prompt,
       config: {
         systemInstruction:
-          '你是一位資深台股量化研究員與金融機器學習專家，只輸出客觀、嚴謹、完全忠於傳入實測數據的繁體中文分析，嚴禁虛構數值或偏離統一架構控制變因原則。',
+          '你是一位資深台股量化研究員，專注於「分群方法 × 分群有無（H₁）× RL架構」三因子實證檢定。只輸出凝練、客觀、完全忠於傳入數據之繁體中文 JSON，不寫空泛敘述。',
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,

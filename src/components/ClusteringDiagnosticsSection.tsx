@@ -166,13 +166,13 @@ export const ClusteringDiagnosticsSection: React.FC<ClusteringDiagnosticsSection
       <section className="border border-slate-800/90 bg-[#111827] rounded-lg p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">
           <p className="text-xs font-medium text-sky-400">
-            02. 分群實驗設定與數學診斷（Train Set Only · 零資料洩漏）
+            02. 因子 A：分群方法設定與訓練集分離度診斷
           </p>
           <h2 className="text-lg font-semibold text-slate-50">
-            自訂分群演算法、特徵權重與中間分離度檢驗（Elbow / Silhouette / 邊界餘裕）
+            自訂分群演算法、特徵權重與幾何品質驗證（Elbow / Silhouette / 邊界餘裕）
           </h2>
-          <p className="text-xs text-slate-400">
-            先於訓練期（{diagnostics?.trainDateRange ?? '--'}）調整群數 K 與特徵工程並即時驗證群間分離品質，確認合理後再帶入強化學習訓練。
+          <p className="text-xs text-slate-400 font-mono-tabular">
+            訓練區間 {diagnostics?.trainDateRange ?? '--'} · {activeAlgoMeta.label} · K={draft.k} · {draft.distanceMetric} · {draft.standardization} · 動能 {draft.momentumWindowDays}D
           </p>
         </div>
 
@@ -901,10 +901,10 @@ export const ClusteringDiagnosticsSection: React.FC<ClusteringDiagnosticsSection
                   </dl>
                 </div>
 
-                <div className="p-3 bg-[#111827] border border-slate-800 rounded text-[11px] text-slate-300 leading-relaxed">
+                <div className="p-3 bg-[#111827] border border-slate-800 rounded text-[11px] font-mono-tabular text-slate-300">
                   {selectedBoundaryStock.margin < 0.25
-                    ? `判定結論：此標的處於「${selectedBoundaryStock.assignedModelName}」與「${selectedBoundaryStock.nearestAltModelName}」之交界過渡區（餘裕僅 ${selectedBoundaryStock.margin.toFixed(3)}），調整特徵權重或動能視窗時極可能改分至替代群。`
-                    : `判定結論：此標的為「${selectedBoundaryStock.assignedModelName}」核心成員（距離優勢 Δ=+${selectedBoundaryStock.margin.toFixed(3)}，Silhouette=${selectedBoundaryStock.silhouette.toFixed(3)}），歸屬穩定度高。`}
+                    ? `邊界判定：過渡交界股（餘裕 Δ=+${selectedBoundaryStock.margin.toFixed(3)} < 0.25，近替代群 ${selectedBoundaryStock.nearestAltModelName}）`
+                    : `邊界判定：核心穩定股（餘裕 Δ=+${selectedBoundaryStock.margin.toFixed(3)}，Silhouette ${selectedBoundaryStock.silhouette.toFixed(3)}）`}
                 </div>
               </>
             ) : (
