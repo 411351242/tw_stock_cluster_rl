@@ -6,6 +6,7 @@ import process from 'node:process';
 import { GoogleGenAI, Type } from '@google/genai';
 import {
   CLUSTERING_ALGORITHMS,
+  CLUSTER_PROFILES,
   CrossFactorJobStatus,
   CrossFactorMatrixResult,
   DataSyncStatus,
@@ -380,11 +381,16 @@ async function main() {
     console.log('[export-pages] Skipping Gemini NLP pre-generation (no GEMINI_API_KEY or --skip-nlp).');
   }
 
+  const normalizedUniverse: MarketUniverseResponse = {
+    ...universe,
+    clusters: CLUSTER_PROFILES,
+  };
+
   const snapshot: ExportedReportSnapshot = {
     schemaVersion: 1,
     exportedAt: new Date().toISOString(),
     tradeDate,
-    universe,
+    universe: normalizedUniverse,
     syncStatus,
     experiment,
     crossMatrix,

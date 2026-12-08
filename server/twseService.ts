@@ -31,7 +31,10 @@ function loadUniverseFromDisk(): MarketUniverseResponse | null {
     const raw = fs.readFileSync(UNIVERSE_CACHE_FILE, 'utf8');
     const parsed = JSON.parse(raw) as MarketUniverseResponse;
     if (parsed && Array.isArray(parsed.stocks) && parsed.stocks.length > 0 && parsed.meta) {
-      return parsed;
+      return {
+        ...parsed,
+        clusters: CLUSTER_PROFILES,
+      };
     }
   } catch {
     // Ignore corrupted snapshot cache
