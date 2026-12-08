@@ -149,6 +149,9 @@ export interface NLPSummaryResponse {
   formattedCitationIEEE: string;
   generatedAt: string;
   modelName: string;
+  usedFallback?: boolean;
+  cacheHit?: boolean;
+  experimentRunId?: string;
 }
 
 export interface AcademicCitation {
@@ -396,6 +399,52 @@ export const DEFAULT_CLUSTERING_CONFIG: ClusteringConfig = {
     trendR2: 0.5,
   },
 };
+
+export interface RLHyperparamsSettings {
+  rlArchitecture: RLArchitectureId;
+  trainPct: number;
+  testPct: number;
+  minTradingDays: number;
+  learningRate: number;
+  gamma: number;
+  passes: number;
+  txCostBps: number;
+}
+
+export interface UserSettingsPayload {
+  clusteringConfig: ClusteringConfig;
+  rlHyperparams?: RLHyperparamsSettings;
+  updatedAt: string;
+  source: 'default' | 'user';
+}
+
+export function areClusteringConfigsEqual(
+  a?: ClusteringConfig | null,
+  b?: ClusteringConfig | null
+): boolean {
+  if (!a || !b) return false;
+  if (
+    a.k !== b.k ||
+    a.algorithm !== b.algorithm ||
+    a.distanceMetric !== b.distanceMetric ||
+    a.standardization !== b.standardization ||
+    a.momentumWindowDays !== b.momentumWindowDays ||
+    a.maxIterations !== b.maxIterations
+  ) {
+    return false;
+  }
+  const keys: ClusterFeatureKey[] = [
+    'annualVol',
+    'momentum',
+    'meanRet1d',
+    'maxDrawdown',
+    'downsideVol',
+    'trendR2',
+  ];
+  return keys.every(
+    (k) => Math.abs((a.featureWeights?.[k] ?? 1) - (b.featureWeights?.[k] ?? 1)) < 1e-4
+  );
+}
 
 export interface RLStateFeatureMeta {
   index: number;

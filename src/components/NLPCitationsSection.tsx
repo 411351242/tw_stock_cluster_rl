@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -159,7 +159,14 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
 
   const [liveSummaries, setLiveSummaries] = useState<Record<string, NLPSummaryResponse>>({});
   const [loadingClusterId, setLoadingClusterId] = useState<number | null>(null);
+  const [batchGenerating, setBatchGenerating] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<{
+    current: number;
+    total: number;
+    clusterName: string;
+  } | null>(null);
   const [nlpError, setNlpError] = useState<string | null>(null);
+  const [lastFailedClusterId, setLastFailedClusterId] = useState<number | null>(null);
 
   const activeArch = experiment
     ? RL_ARCHITECTURES[experiment.config.rlArchitecture]
@@ -169,6 +176,37 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
   const selectedCluster =
     experiment?.clusters.find((c) => c.clusterId === selectedClusterId) ??
     experiment?.clusters[0];
+
+  // Hydrate pre-cached Gemini summaries for current experiment runId and discard stale runs
+  useEffect(() => {
+    const currentRunId = experiment?.runId;
+    if (!currentRunId) return;
+    let cancelled = false;
+    fetch('/api/nlp/cached')
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          payload: {
+            runId: string | null;
+            summaries: Record<string, NLPSummaryResponse>;
+          } | null
+        ) => {
+          if (cancelled || !payload || payload.runId !== currentRunId) return;
+          const nextMap: Record<string, NLPSummaryResponse> = {};
+          for (const [cid, item] of Object.entries(payload.summaries ?? {})) {
+            nextMap[`${currentRunId}_${cid}`] = item;
+          }
+          setLiveSummaries(nextMap);
+          setNlpError(null);
+          setLastFailedClusterId(null);
+        }
+      )
+      .catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [experiment?.runId]);
 
   const clusterLiveSnapshotStats = useMemo(() => {
     const stocks = universe?.stocks ?? [];
@@ -208,9 +246,10 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
     }
   };
 
-  const handleGenerateLiveSummary = async (clusterId: number) => {
+  const handleGenerateLiveSummary = async (clusterId: number, forceRefresh = false) => {
     setLoadingClusterId(clusterId);
     setNlpError(null);
+    setLastFailedClusterId(null);
     const snapStats = clusterLiveSnapshotStats.get(clusterId);
 
     try {
@@ -222,12 +261,24 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
           avgChangePct: snapStats?.avgChangePct ?? 0,
           topMovers: snapStats?.topMovers ?? [],
           tradeDate: universe?.meta.tradeDate ?? experiment?.splitBoundaries.reserveEnd,
+          forceRefresh,
         }),
       });
 
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: Partial<NLPSummaryResponse> & { error?: string } = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        const isHtml = /^\s*</.test(rawText);
+        throw new Error(
+          isHtml
+            ? `伺服器目前忙碌或正在重啟（HTTP ${res.status}），請稍候數秒再點選「立即重試」。`
+            : `伺服器回傳非 JSON 格式（HTTP ${res.status}），請稍後重試。`
+        );
+      }
       if (!res.ok) {
-        throw new Error(data.error || '無法生成即時 NLP 摘要');
+        throw new Error(data.error || `無法生成即時 NLP 摘要（HTTP ${res.status}）`);
       }
 
       const key = `${experiment?.runId ?? 'init'}_${clusterId}`;
@@ -235,10 +286,45 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
         ...prev,
         [key]: data as NLPSummaryResponse,
       }));
+      return true;
     } catch (err) {
+      setLastFailedClusterId(clusterId);
       setNlpError(err instanceof Error ? err.message : 'NLP 摘要生成發生錯誤');
+      return false;
     } finally {
       setLoadingClusterId(null);
+    }
+  };
+
+  const handleBatchGenerateAll = async () => {
+    if (!experiment || batchGenerating) return;
+    setBatchGenerating(true);
+    setNlpError(null);
+    setLastFailedClusterId(null);
+
+    const targets = experiment.clusters.filter(
+      (c) => !liveSummaries[`${experiment.runId}_${c.clusterId}`]
+    );
+    const listToRun = targets.length > 0 ? targets : experiment.clusters;
+    const forceAll = targets.length === 0;
+
+    try {
+      for (let i = 0; i < listToRun.length; i++) {
+        const c = listToRun[i];
+        setBatchProgress({
+          current: i + 1,
+          total: listToRun.length,
+          clusterName: c.modelName,
+        });
+        const ok = await handleGenerateLiveSummary(c.clusterId, forceAll);
+        if (!ok) break;
+        if (i < listToRun.length - 1) {
+          await new Promise((resolve) => window.setTimeout(resolve, 250));
+        }
+      }
+    } finally {
+      setBatchGenerating(false);
+      setBatchProgress(null);
     }
   };
 
@@ -276,11 +362,37 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
               {expandAllMonograph ? '切換為單一群組深研視圖' : `展開全部群組 1～${k} 完整專論總覽`}
             </button>
 
+            {experiment && experiment.clusters.length > 0 && (
+              <button
+                type="button"
+                disabled={batchGenerating || loadingClusterId !== null}
+                onClick={handleBatchGenerateAll}
+                className="px-3.5 py-2 text-xs font-medium bg-[#161F30] text-slate-200 border border-slate-700 rounded-md hover:border-sky-500 disabled:opacity-60 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {batchGenerating && batchProgress ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-sky-400" />
+                    正在生成 {batchProgress.clusterName}（{batchProgress.current} / {batchProgress.total}）...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5 text-sky-400" />
+                    一鍵生成全部群組 Gemini 摘要
+                  </>
+                )}
+              </button>
+            )}
+
             {selectedCluster && (
               <button
                 type="button"
-                disabled={loadingClusterId === selectedCluster.clusterId}
-                onClick={() => handleGenerateLiveSummary(selectedCluster.clusterId)}
+                disabled={batchGenerating || loadingClusterId === selectedCluster.clusterId}
+                onClick={() =>
+                  handleGenerateLiveSummary(
+                    selectedCluster.clusterId,
+                    Boolean(liveSummaries[`${experiment?.runId ?? 'init'}_${selectedCluster.clusterId}`])
+                  )
+                }
                 className="px-4 py-2 text-xs font-medium bg-sky-500 text-slate-950 rounded-md hover:bg-sky-400 disabled:opacity-60 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {loadingClusterId === selectedCluster.clusterId ? (
@@ -291,7 +403,9 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
                 ) : (
                   <>
                     <Sparkles className="w-3.5 h-3.5" />
-                    生成 {selectedCluster.modelName} Gemini 實證摘要
+                    {liveSummaries[`${experiment?.runId ?? 'init'}_${selectedCluster.clusterId}`]
+                      ? `重新生成 ${selectedCluster.modelName} Gemini 摘要`
+                      : `生成 ${selectedCluster.modelName} Gemini 實證摘要`}
                   </>
                 )}
               </button>
@@ -301,35 +415,57 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
 
         {/* Dynamic 1~K Cluster Selector */}
         <div className="flex flex-wrap items-center gap-1.5">
-          {(experiment?.clusters ?? []).map((c) => (
-            <button
-              key={c.clusterId}
-              type="button"
-              onClick={() => {
-                onSelectClusterId(c.clusterId);
-                if (expandAllMonograph) {
-                  setExpandAllMonograph(false);
-                }
-              }}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                !expandAllMonograph && selectedCluster?.clusterId === c.clusterId
-                  ? 'bg-[#161F30] text-slate-50 border-sky-500'
-                  : 'bg-[#090D16] text-slate-400 border-slate-800 hover:text-slate-200'
-              }`}
-            >
-              <span
-                className="w-2 h-2 rounded-xs shrink-0"
-                style={{ backgroundColor: c.color }}
-              />
-              {c.modelName} · {c.label.replace(/^(?:聚落|群組) \d+（|）$/g, '')} ({c.memberCount} 檔)
-            </button>
-          ))}
+          {(experiment?.clusters ?? []).map((c) => {
+            const hasCached = Boolean(liveSummaries[`${experiment?.runId ?? 'init'}_${c.clusterId}`]);
+            return (
+              <button
+                key={c.clusterId}
+                type="button"
+                onClick={() => {
+                  onSelectClusterId(c.clusterId);
+                  if (expandAllMonograph) {
+                    setExpandAllMonograph(false);
+                  }
+                }}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                  !expandAllMonograph && selectedCluster?.clusterId === c.clusterId
+                    ? 'bg-[#161F30] text-slate-50 border-sky-500'
+                    : 'bg-[#090D16] text-slate-400 border-slate-800 hover:text-slate-200'
+                }`}
+              >
+                <span
+                  className="w-2 h-2 rounded-xs shrink-0"
+                  style={{ backgroundColor: c.color }}
+                />
+                {c.modelName} · {c.label.replace(/^(?:聚落|群組) \d+（|）$/g, '')} ({c.memberCount} 檔)
+                {hasCached && (
+                  <span className="text-[10px] text-emerald-400 font-mono-tabular">✓</span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
         {nlpError && (
-          <div className="p-3 bg-rose-950/40 border border-rose-900/70 rounded-md text-xs text-rose-300 flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
-            <span>{nlpError}</span>
+          <div className="p-3 bg-rose-950/40 border border-rose-900/70 rounded-md text-xs text-rose-300 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+              <span>{nlpError}</span>
+            </div>
+            <button
+              type="button"
+              disabled={batchGenerating || loadingClusterId !== null}
+              onClick={() =>
+                handleGenerateLiveSummary(
+                  lastFailedClusterId ?? selectedCluster?.clusterId ?? 0,
+                  true
+                )
+              }
+              className="px-3 py-1 text-xs font-medium bg-rose-900/60 hover:bg-rose-800/70 text-rose-100 rounded transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <RefreshCw className="w-3 h-3" />
+              立即重試
+            </button>
           </div>
         )}
       </section>
@@ -397,8 +533,8 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
 
                   <button
                     type="button"
-                    disabled={loadingClusterId === cluster.clusterId}
-                    onClick={() => handleGenerateLiveSummary(cluster.clusterId)}
+                    disabled={batchGenerating || loadingClusterId === cluster.clusterId}
+                    onClick={() => handleGenerateLiveSummary(cluster.clusterId, Boolean(liveData))}
                     className="px-3.5 py-1.5 text-xs font-medium bg-[#161F30] text-sky-400 border border-slate-700 rounded-md hover:border-sky-500 disabled:opacity-60 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 self-start md:self-center cursor-pointer"
                   >
                     {loadingClusterId === cluster.clusterId ? (
@@ -682,12 +818,19 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
                       )}
                     </div>
 
-                    {/* Live Gemini Synthesis (only when generated) */}
+                    {/* Live Gemini Synthesis (only when generated or cached) */}
                     {liveData && (
                       <div className="space-y-2 pt-4 border-t border-slate-800/70">
-                        <h4 className="text-xs font-semibold tracking-wider text-emerald-400 uppercase">
-                          Gemini 即時三因子歸納（結合最新收盤報價）
-                        </h4>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h4 className="text-xs font-semibold tracking-wider text-emerald-400 uppercase">
+                            Gemini 即時三因子歸納（結合最新收盤報價）
+                          </h4>
+                          <span className="text-[11px] font-mono-tabular text-slate-400">
+                            {liveData.modelName}
+                            {liveData.usedFallback ? ' · 自動備援輕量模型' : ''}
+                            {liveData.cacheHit ? ' · 快取命中' : ''}
+                          </span>
+                        </div>
                         <p className="text-xs text-slate-200 leading-relaxed max-w-3xl">
                           {liveData.executiveSummary}
                         </p>

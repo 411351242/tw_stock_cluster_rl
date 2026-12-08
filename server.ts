@@ -2,13 +2,10 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
 import {
-  CLUSTERING_ALGORITHMS,
   MarketType,
-  NLPSummaryResponse,
   RL_ARCHITECTURES,
-  evaluateH1Verdict,
+  areClusteringConfigsEqual,
 } from './src/shared/quantModel.ts';
 import {
   checkMarketFreshness,
@@ -26,11 +23,20 @@ import {
   getCrossFactorJobStatus,
   getLatestCrossFactorMatrix,
   getLatestExperimentResult,
+  invalidateCrossFactorMatrixCache,
   runClusteringDiagnosticsOnly,
   runRealClusterVsGammaExperiment,
   startCrossFactorMatrixJob,
   traceStockDecisions,
 } from './server/rlEngine.ts';
+import { GeminiServiceError, summarizeClusterWithGeminiRetry } from './server/geminiService.ts';
+import {
+  computeExperimentConfigHash,
+  getCachedNlpSummariesForRun,
+  invalidateStaleNlpCache,
+  loadUserSettings,
+  saveUserSettings,
+} from './server/settingsStore.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -40,20 +46,30 @@ const PORT = Number(process.env.PORT) || 3000;
 
 app.use(express.json({ limit: '512kb' }));
 
-function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error('尚未設定 GEMINI_API_KEY，請於 AI Studio 的 Settings > Secrets 面板確認金鑰設定。');
+// Persistent user clustering & RL settings endpoints
+app.get('/api/settings', (_req, res) => {
+  res.json(loadUserSettings());
+});
+
+app.post('/api/settings', (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const prev = loadUserSettings();
+    const saved = saveUserSettings({
+      clusteringConfig: body.clusteringConfig ?? body.clustering,
+      rlHyperparams: body.rlHyperparams,
+      updatedAt: body.updatedAt,
+    });
+    if (!areClusteringConfigsEqual(prev.clusteringConfig, saved.clusteringConfig)) {
+      invalidateCrossFactorMatrixCache();
+      invalidateStaleNlpCache();
+    }
+    res.json(saved);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : '無法儲存研究參數設定';
+    res.status(400).json({ error: message });
   }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
+});
 
 // Fetch merged TWSE + TPEx universe with cluster assignments (disk-cached, refreshes only on forceRefresh)
 app.get('/api/market/universe', async (req, res) => {
@@ -63,7 +79,7 @@ app.get('/api/market/universe', async (req, res) => {
     res.json(data);
   } catch (err) {
     const message = err instanceof Error ? err.message : '無法取得台股上市櫃即時行情';
-    res.status(502).json({ error: message });
+    res.status(500).json({ error: message, upstreamStatus: 502 });
   }
 });
 
@@ -74,7 +90,7 @@ app.get('/api/market/check-freshness', async (_req, res) => {
     res.json(freshness);
   } catch (err) {
     const message = err instanceof Error ? err.message : '無法檢查交易所最新交易日';
-    res.status(502).json({ error: message });
+    res.status(500).json({ error: message, upstreamStatus: 502 });
   }
 });
 
@@ -96,14 +112,30 @@ app.get('/api/market/history/:code', async (req, res) => {
     res.json(history);
   } catch (err) {
     const message = err instanceof Error ? err.message : '無法取得個股歷史線圖';
-    res.status(502).json({ error: message });
+    res.status(500).json({ error: message, upstreamStatus: 502 });
   }
 });
 
-// Generate live NLP synthesis and formatted APA/IEEE citations via Gemini API
+// Fetch pre-cached Gemini summaries matching the current experiment runId & config
+app.get('/api/nlp/cached', (_req, res) => {
+  const experiment = getLatestExperimentResult();
+  if (!experiment) {
+    res.json({ runId: null, configHash: null, summaries: {} });
+    return;
+  }
+  const configHash = computeExperimentConfigHash(experiment.config);
+  const summaries = getCachedNlpSummariesForRun(experiment.runId, configHash);
+  res.json({
+    runId: experiment.runId,
+    configHash,
+    summaries,
+  });
+});
+
+// Generate live NLP synthesis and formatted APA/IEEE citations via Gemini API (with backoff retry, fallback model, and caching)
 app.post('/api/nlp/summarize', async (req, res) => {
   try {
-    const { clusterId, avgChangePct, topMovers, tradeDate } = req.body ?? {};
+    const { clusterId, avgChangePct, topMovers, tradeDate, forceRefresh } = req.body ?? {};
     const parsedClusterId = Math.trunc(Number(clusterId));
     if (!Number.isFinite(parsedClusterId) || parsedClusterId < 0 || parsedClusterId > 9) {
       res.status(400).json({ error: '指定的分群編號無效（需為 0~9）' });
@@ -115,106 +147,30 @@ app.post('/api/nlp/summarize', async (req, res) => {
       experiment = await runRealClusterVsGammaExperiment();
     }
 
-    const cluster = experiment.clusters.find((c) => c.clusterId === parsedClusterId);
-    if (!cluster) {
-      res.status(400).json({ error: '找不到對應的五年期訓練群組資料' });
-      return;
-    }
-
-    const archMeta = RL_ARCHITECTURES[experiment.config.rlArchitecture] ?? RL_ARCHITECTURES.TD_Q_LEARNING;
-    const algoMeta =
-      CLUSTERING_ALGORITHMS[experiment.config.clustering.algorithm] ??
-      CLUSTERING_ALGORITHMS.KMEANS_QUANTILE;
-    const h1Test = evaluateH1Verdict(cluster.testMetrics, cluster.gammaOnClusterTest);
-    const h1Reserve = evaluateH1Verdict(cluster.reserveMetrics, cluster.gammaOnClusterReserve);
-
     const crossMatrix = getLatestCrossFactorMatrix();
-    const bestFitRow = crossMatrix?.bestFitByCluster.find((b) => b.clusterId === cluster.clusterId);
-    const crossInfoLine = bestFitRow
-      ? `因子 C（交叉檢定）最適配架構：「${bestFitRow.bestArchName}」（測試夏普 ${bestFitRow.bestTestSharpe} vs 未分群之對照模型 ${bestFitRow.gammaBestSharpe}，Δ=${bestFitRow.bestSharpeAlpha >= 0 ? '+' : ''}${bestFitRow.bestSharpeAlpha}）。`
-      : '';
-
-    const safeTradeDate =
-      typeof tradeDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(tradeDate)
-        ? tradeDate
-        : experiment.splitBoundaries.reserveEnd || new Date().toISOString().slice(0, 10);
-
-    const safeMovers = Array.isArray(topMovers) && topMovers.length > 0
-      ? topMovers
-          .slice(0, 6)
-          .map((m) => `${String(m.code ?? '').replace(/[^0-9A-Z]/gi, '').slice(0, 8)} ${String(m.name ?? '').slice(0, 16)} (${Number(m.changePct ?? 0).toFixed(2)}%)`)
-          .join('、')
-      : cluster.representativeStocks.map((s) => `${s.code} ${s.name}`).join('、');
-
-    const ai = getGeminiClient();
-    const prompt = `請針對台股「因子 A（分群方法）× 因子 B（有無分群策略：分群獨立訓練模型 vs. 未分群之對照模型，H₁ 檢定）× 因子 C（強化學習架構）」之實測結果，產出精煉的繁體中文假說檢定歸納與引文：
-
-研究群組與個股：${cluster.modelName} · ${cluster.label}（${cluster.memberCount} 檔個股，代表：${safeMovers}）
-因子 A（分群方法）：${algoMeta.label}（K=${experiment.config.clustering.k}，距離 ${experiment.config.clustering.distanceMetric}，標準化 ${experiment.config.clustering.standardization}，動能視窗 ${experiment.config.clustering.momentumWindowDays}日），全市場 Silhouette=${experiment.clusteringDiagnostics.avgSilhouette}，本群組 Silhouette=${cluster.centroid.avgSilhouette}
-因子 C（強化學習架構，群組 1～${experiment.config.clustering.k} 模型與未分群之對照模型相同）：${archMeta.fullName}（${archMeta.citationRef}）
-訓練集（${experiment.config.trainPct}%）：${experiment.splitBoundaries.trainStart}~${experiment.splitBoundaries.trainEnd}，特徵均值：波動 ${cluster.centroid.annualVolPct}%、動能 ${cluster.centroid.momentum60dPct}%、回撤 ${cluster.centroid.maxDrawdownPct}%、R²=${cluster.centroid.trendR2}
-因子 B 測試集檢定（${experiment.splitBoundaries.testStart}~${experiment.splitBoundaries.testEnd}）：${h1Test.label}｜${cluster.modelName}（夏普 ${cluster.testMetrics.sharpeRatio}、報酬 ${cluster.testMetrics.cumulativeReturnPct}%、準確率 ${cluster.testMetrics.directionalAccuracy}%、RMSE ${cluster.testMetrics.rmsePct}%）vs 未分群之對照模型（夏普 ${cluster.gammaOnClusterTest.sharpeRatio}、報酬 ${cluster.gammaOnClusterTest.cumulativeReturnPct}%、準確率 ${cluster.gammaOnClusterTest.directionalAccuracy}%、RMSE ${cluster.gammaOnClusterTest.rmsePct}%）
-因子 B 保留集檢定（${experiment.splitBoundaries.reserveStart}~${experiment.splitBoundaries.reserveEnd}）：${h1Reserve.label}｜${cluster.modelName}（夏普 ${cluster.reserveMetrics.sharpeRatio}、報酬 ${cluster.reserveMetrics.cumulativeReturnPct}%）vs 未分群之對照模型（夏普 ${cluster.gammaOnClusterReserve.sharpeRatio}、報酬 ${cluster.gammaOnClusterReserve.cumulativeReturnPct}%）
-${crossInfoLine}
-基準日 ${safeTradeDate} 快照平均漲跌：${Number(avgChangePct ?? 0).toFixed(2)}%
-
-請回覆 JSON（嚴禁誇大或掩飾負向差值，停用「Gamma」或「號模型」等代號，請一律使用「群組 1～K 模型」「未分群之對照模型」「群組」「個股」）：
-1. executiveSummary: 約 100~140 字，以 H₁ 假說檢定判決為主軸，直接說明在鎖定因子 A（${algoMeta.label}, K=${experiment.config.clustering.k}）與因子 C（${archMeta.shortName}）下，測試集與保留集 H₁（分群獨立訓練模型是否優於未分群之對照模型）的具體結論與三因子成因。不要寫冗餘前言。
-2. regimeDrivers: 3 點簡潔歸因（依序對應因子 A 邊界結構、因子 B 策略權重差異、因子 C 架構適配性，每點 ≤ 35 字）。
-3. riskNote: 1 句核心結構偏移或樣本外風險提醒（≤ 45 字）。
-4. formattedCitationAPA: 標準 APA 第七版格式引文（含 ${algoMeta.label}、${archMeta.shortName} 及 ${safeTradeDate} TWSE/TPEx/Yahoo Finance 資料）。
-5. formattedCitationIEEE: 同實驗標準 IEEE 格式引文。`;
-
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: prompt,
-      config: {
-        systemInstruction:
-          '你是一位資深台股量化研究員，專注於「因子 A（分群方法）× 因子 B（有無分群策略 H₁）× 因子 C（強化學習架構）」三因子實證檢定。只輸出凝練、客觀、完全忠於傳入數據且詞彙統一（分群獨立訓練模型、未分群之對照模型、群組、個股）之繁體中文 JSON。',
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            executiveSummary: { type: Type.STRING },
-            regimeDrivers: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            riskNote: { type: Type.STRING },
-            formattedCitationAPA: { type: Type.STRING },
-            formattedCitationIEEE: { type: Type.STRING },
-          },
-          required: [
-            'executiveSummary',
-            'regimeDrivers',
-            'riskNote',
-            'formattedCitationAPA',
-            'formattedCitationIEEE',
-          ],
-        },
-      },
+    const payload = await summarizeClusterWithGeminiRetry({
+      experiment,
+      clusterId: parsedClusterId,
+      crossMatrix,
+      avgChangePct,
+      topMovers,
+      tradeDate,
+      forceRefresh: Boolean(forceRefresh),
     });
-
-    const rawText = (response.text ?? '').trim();
-    if (!rawText) {
-      res.status(502).json({ error: 'Gemini 模型未回傳有效的摘要內容，請稍後重試。' });
-      return;
-    }
-
-    const parsed = JSON.parse(rawText) as Omit<NLPSummaryResponse, 'clusterId' | 'generatedAt' | 'modelName'>;
-    const payload: NLPSummaryResponse = {
-      clusterId: cluster.clusterId,
-      executiveSummary: parsed.executiveSummary,
-      regimeDrivers: Array.isArray(parsed.regimeDrivers) ? parsed.regimeDrivers.slice(0, 4) : [],
-      riskNote: parsed.riskNote,
-      formattedCitationAPA: parsed.formattedCitationAPA,
-      formattedCitationIEEE: parsed.formattedCitationIEEE,
-      generatedAt: new Date().toISOString(),
-      modelName: 'gemini-4-hydrogen',
-    };
 
     res.json(payload);
   } catch (err) {
+    if (err instanceof GeminiServiceError) {
+      // Avoid 403/502/503/504 because reverse proxy intercepts them with HTML pages
+      const safeHttpStatus =
+        err.statusCode === 403
+          ? 401
+          : err.statusCode >= 502 && err.statusCode <= 504
+            ? 500
+            : err.statusCode;
+      res.status(safeHttpStatus).json({ error: err.message, upstreamStatus: err.statusCode });
+      return;
+    }
     const message = err instanceof Error ? err.message : 'Gemini NLP 摘要生成失敗';
     res.status(500).json({ error: message });
   }
@@ -265,16 +221,30 @@ app.get('/api/data/series/:code', async (req, res) => {
     res.json(detail);
   } catch (err) {
     const message = err instanceof Error ? err.message : '無法取得個股五年期日線序列';
-    res.status(502).json({ error: message });
+    res.status(500).json({ error: message, upstreamStatus: 502 });
   }
 });
 
-// Get latest real experiment result (or compute on priority seed if first time)
+// Get latest real experiment result (reconciles against persisted user-settings.json if needed)
 app.get('/api/rl/latest', async (_req, res) => {
   try {
     let latest = getLatestExperimentResult();
+    const saved = loadUserSettings();
     if (!latest) {
-      latest = await runRealClusterVsGammaExperiment();
+      latest = await runRealClusterVsGammaExperiment(
+        saved.source === 'user'
+          ? { ...saved.rlHyperparams, clustering: saved.clusteringConfig }
+          : undefined
+      );
+    } else if (
+      saved.source === 'user' &&
+      !areClusteringConfigsEqual(latest.config.clustering, saved.clusteringConfig)
+    ) {
+      latest = await runRealClusterVsGammaExperiment({
+        ...latest.config,
+        ...saved.rlHyperparams,
+        clustering: saved.clusteringConfig,
+      });
     }
     res.json(latest);
   } catch (err) {
@@ -293,6 +263,9 @@ app.post('/api/clustering/diagnose', async (req, res) => {
       testPct: body.testPct,
       minTradingDays: body.minTradingDays,
     });
+    if (body.persist) {
+      saveUserSettings({ clusteringConfig: diagnostics.config });
+    }
     res.json(diagnostics);
   } catch (err) {
     const message = err instanceof Error ? err.message : '分群診斷運算失敗';
@@ -370,6 +343,15 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`TW-ClusterRL Research Terminal listening on http://0.0.0.0:${PORT}`);
+    // Automatically resume fetching full TWSE/TPEx 5-year history in background (skipping cached tickers)
+    void (async () => {
+      try {
+        await ensurePrioritySeedCached();
+        await startFullMarketSync();
+      } catch (err) {
+        console.warn('[startup] Background full-market sync note:', err);
+      }
+    })();
   });
 }
 

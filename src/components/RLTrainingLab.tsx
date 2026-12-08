@@ -1,9 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Play, Pause, Database, RefreshCw, AlertCircle, ChevronDown, ChevronUp } from 'lucide-react';
+import { Play, RefreshCw, AlertCircle, ChevronDown, ChevronUp } from 'lucide-react';
 import {
   CLUSTERING_ALGORITHMS,
   ClusteringConfig,
-  DataSyncStatus,
   RLArchitectureId,
   RL_ARCHITECTURES,
   RealExperimentResult,
@@ -13,14 +12,11 @@ import {
 interface RLTrainingLabProps {
   experiment: RealExperimentResult | null;
   clusteringConfig: ClusteringConfig;
-  syncStatus: DataSyncStatus | null;
   selectedClusterId: number;
   onSelectClusterId: (id: number) => void;
   trainingBusy: boolean;
   trainingError: string | null;
   onRunTraining: (config: TrainConfig) => Promise<void>;
-  onStartFullSync: () => Promise<void>;
-  onPauseFullSync: () => Promise<void>;
   onNavigateToClusteringDiag: () => void;
 }
 
@@ -34,14 +30,11 @@ const ARCH_OPTIONS: RLArchitectureId[] = [
 export const RLTrainingLab: React.FC<RLTrainingLabProps> = ({
   experiment,
   clusteringConfig,
-  syncStatus,
   selectedClusterId,
   onSelectClusterId,
   trainingBusy,
   trainingError,
   onRunTraining,
-  onStartFullSync,
-  onPauseFullSync,
   onNavigateToClusteringDiag,
 }) => {
   const [rlArchitecture, setRlArchitecture] = useState<RLArchitectureId>(
@@ -61,10 +54,16 @@ export const RLTrainingLab: React.FC<RLTrainingLabProps> = ({
   const [showExcludedList, setShowExcludedList] = useState(false);
 
   useEffect(() => {
-    if (experiment?.config.rlArchitecture) {
-      setRlArchitecture(experiment.config.rlArchitecture);
-    }
-  }, [experiment?.config.rlArchitecture]);
+    if (!experiment?.config) return;
+    setRlArchitecture(experiment.config.rlArchitecture);
+    setTrainPct(experiment.config.trainPct);
+    setTestPct(experiment.config.testPct);
+    setMinTradingDays(experiment.config.minTradingDays);
+    setLearningRate(experiment.config.learningRate);
+    setGamma(experiment.config.gamma);
+    setPasses(experiment.config.passes);
+    setTxCostBps(experiment.config.txCostBps);
+  }, [experiment?.runId, experiment?.config]);
 
   const reservePct = Math.max(5, 100 - trainPct - testPct);
 
@@ -189,61 +188,8 @@ export const RLTrainingLab: React.FC<RLTrainingLabProps> = ({
     return { W, H, pad, cLossPath, gLossPath, maxL, yAt };
   }, [experiment]);
 
-  const syncPct =
-    syncStatus && syncStatus.totalUniverse > 0
-      ? Math.min(100, Math.round((syncStatus.cachedCount / syncStatus.totalUniverse) * 100))
-      : 0;
-
   return (
     <div className="space-y-6">
-      {/* Full-Market 5Y Yahoo Finance Cache Status Banner */}
-      <section className="border border-slate-800/90 bg-[#111827] rounded-lg p-5 space-y-3">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-              <Database className="w-4 h-4 text-sky-400" />
-              全市場五年期歷史日線快取庫（已沿用現有快取，不重抓資料）
-            </div>
-            <p className="text-xs text-slate-400 font-mono-tabular">
-              已快取 {syncStatus?.cachedCount ?? 0} / {syncStatus?.totalUniverse ?? 0} 檔上市櫃公司（{syncPct}%） ·
-              合格訓練樣本 {syncStatus?.eligibleCount ?? 0} 檔 · 交易日不足排除 {syncStatus?.excludedNewCount ?? 0} 檔
-              {syncStatus?.running && syncStatus.currentBatchTicker
-                ? ` · 正在批次下載：${syncStatus.currentBatchTicker}`
-                : ''}
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2.5 shrink-0">
-            {syncStatus?.running ? (
-              <button
-                type="button"
-                onClick={onPauseFullSync}
-                className="px-3.5 py-1.5 text-xs font-medium bg-amber-500 text-slate-950 rounded-md hover:bg-amber-400 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-              >
-                <Pause className="w-3.5 h-3.5" />
-                暫停全市場抓檔
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onStartFullSync}
-                className="px-3.5 py-1.5 text-xs font-medium bg-[#161F30] text-slate-200 border border-slate-700 rounded-md hover:border-sky-500 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-              >
-                <RefreshCw className="w-3.5 h-3.5 text-sky-400" />
-                背景抓齊其餘未快取公司（選用）
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="w-full h-1.5 bg-[#090D16] rounded-full overflow-hidden border border-slate-800">
-          <div
-            className="h-full bg-sky-500 transition-all duration-300"
-            style={{ width: `${syncPct}%` }}
-          />
-        </div>
-      </section>
-
       {trainingError && (
         <div className="p-3.5 bg-rose-950/40 border border-rose-900/70 rounded-md text-xs text-rose-300 flex items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />

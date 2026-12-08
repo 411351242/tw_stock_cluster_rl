@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
   BookOpen,
@@ -27,6 +27,8 @@ import {
   RL_ARCHITECTURES,
   RealExperimentResult,
   TrainConfig,
+  UserSettingsPayload,
+  areClusteringConfigsEqual,
   evaluateH1Verdict,
 } from './shared/quantModel';
 import {
@@ -73,6 +75,37 @@ const NAV_ITEMS: Array<{
   { id: 'nlp-citations', index: '09', label: '09. 群組深度歸納與文獻', shortTitle: '群組深度歸納與文獻', icon: BookOpen },
 ];
 
+const TW_SETTINGS_STORAGE_KEY = 'tw_clusterrl_settings_v1';
+
+function readLocalSettings(): UserSettingsPayload | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(TW_SETTINGS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<UserSettingsPayload>;
+    if (!parsed || !parsed.clusteringConfig || typeof parsed.clusteringConfig.k !== 'number') {
+      return null;
+    }
+    return {
+      clusteringConfig: parsed.clusteringConfig,
+      rlHyperparams: parsed.rlHyperparams,
+      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date(0).toISOString(),
+      source: parsed.source === 'user' ? 'user' : 'default',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalSettings(settings: UserSettingsPayload): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(TW_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<ReportTab>('data-pipeline');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -96,83 +129,309 @@ export default function App() {
   const [trainingBusy, setTrainingBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [trainingError, setTrainingError] = useState<string | null>(null);
+  const [reconcilingNotice, setReconcilingNotice] = useState<string | null>(null);
+  const reconciledOnceRef = useRef(false);
 
   const [explorerClusterFilter, setExplorerClusterFilter] = useState<number | 'all'>('all');
   const [activeClusterId, setActiveClusterId] = useState<number>(0);
 
-  const fetchAllInitial = useCallback(async (forceRefresh = false) => {
-    if (forceRefresh) setSyncing(true);
-    else setLoading(true);
-    setErrorMsg(null);
+  const buildMergedTrainConfig = useCallback(
+    (
+      cfg: ClusteringConfig,
+      hyper?: UserSettingsPayload['rlHyperparams'],
+      baseExp?: RealExperimentResult | null
+    ): TrainConfig => {
+      const trainPct = hyper?.trainPct ?? baseExp?.config.trainPct ?? 60;
+      const testPct = hyper?.testPct ?? baseExp?.config.testPct ?? 25;
+      return {
+        rlArchitecture: hyper?.rlArchitecture ?? baseExp?.config.rlArchitecture ?? 'TD_Q_LEARNING',
+        trainPct,
+        testPct,
+        reservePct: Math.max(5, 100 - trainPct - testPct),
+        minTradingDays: hyper?.minTradingDays ?? baseExp?.config.minTradingDays ?? 750,
+        learningRate: hyper?.learningRate ?? baseExp?.config.learningRate ?? 0.008,
+        gamma: hyper?.gamma ?? baseExp?.config.gamma ?? 0.92,
+        passes: hyper?.passes ?? baseExp?.config.passes ?? 8,
+        txCostBps: hyper?.txCostBps ?? baseExp?.config.txCostBps ?? 14,
+        clustering: cfg,
+      };
+    },
+    []
+  );
 
-    // Fire all four requests independently so whichever resolves first updates the UI immediately
-    const univPromise = fetch(`/api/market/universe${forceRefresh ? '?refresh=1' : ''}`)
-      .then(async (res) => {
+  const handleRunTraining = useCallback(
+    async (config: TrainConfig) => {
+      setTrainingBusy(true);
+      setTrainingError(null);
+      try {
+        const res = await fetch('/api/rl/train', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(config),
+        });
         const data = await res.json();
-        if (!res.ok) throw new Error(data.error || '無法取得台股即時資料');
-        const parsed = data as MarketUniverseResponse;
-        setUniverse(parsed);
-        if (forceRefresh) {
-          setFreshness({
-            cachedTradeDate: parsed.meta.tradeDate,
-            latestMarketDate: parsed.meta.tradeDate,
-            expectedTaipeiDate: parsed.meta.tradeDate,
-            hasNewerDay: false,
-            checkedAt: new Date().toISOString(),
-            note: '已手動更新至最新交易日快照',
+        if (!res.ok) {
+          throw new Error(data.error || '訓練執行失敗');
+        }
+        const expData = data as RealExperimentResult;
+        setExperiment(expData);
+        if (expData.config?.clustering) {
+          setClusteringConfig(expData.config.clustering);
+          writeLocalSettings({
+            clusteringConfig: expData.config.clustering,
+            rlHyperparams: {
+              rlArchitecture: expData.config.rlArchitecture,
+              trainPct: expData.config.trainPct,
+              testPct: expData.config.testPct,
+              minTradingDays: expData.config.minTradingDays,
+              learningRate: expData.config.learningRate,
+              gamma: expData.config.gamma,
+              passes: expData.config.passes,
+              txCostBps: expData.config.txCostBps,
+            },
+            updatedAt: new Date().toISOString(),
+            source: 'user',
           });
-        } else {
-          // Non-blocking daily freshness check in background
-          fetch('/api/market/check-freshness')
-            .then((fRes) => (fRes.ok ? fRes.json() : null))
-            .then((fData) => {
-              if (fData) setFreshness(fData as MarketFreshnessResponse);
-            })
-            .catch(() => undefined);
         }
-      })
-      .catch((err) => {
-        setErrorMsg(err instanceof Error ? err.message : '資料同步失敗');
+        if (expData.clusteringDiagnostics) {
+          setDiagnostics(expData.clusteringDiagnostics);
+        }
+        setCrossJob((prev) =>
+          prev?.result &&
+          !areClusteringConfigsEqual(prev.result.clusteringConfig, expData.config.clustering)
+            ? { ...prev, result: null }
+            : prev
+        );
+        setActiveClusterId((prev) => (prev >= expData.clusters.length ? 0 : prev));
+        setExplorerClusterFilter((prev) =>
+          typeof prev === 'number' && prev >= expData.clusters.length ? 'all' : prev
+        );
+
+        const syncRes = await fetch(`/api/data/sync-status?minTradingDays=${config.minTradingDays}`);
+        if (syncRes.ok) {
+          setSyncStatus((await syncRes.json()) as DataSyncStatus);
+        }
+      } catch (err) {
+        setTrainingError(err instanceof Error ? err.message : '訓練發生錯誤');
+      } finally {
+        setTrainingBusy(false);
+      }
+    },
+    []
+  );
+
+  const handleRunDiagnose = useCallback(
+    async (cfg: ClusteringConfig) => {
+      setDiagnoseBusy(true);
+      setDiagnoseError(null);
+      setClusteringConfig(cfg);
+      const localExisting = readLocalSettings();
+      writeLocalSettings({
+        clusteringConfig: cfg,
+        rlHyperparams: localExisting?.rlHyperparams,
+        updatedAt: new Date().toISOString(),
+        source: 'user',
       });
+      try {
+        const res = await fetch('/api/clustering/diagnose', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            clustering: cfg,
+            trainPct: experiment?.config.trainPct ?? 60,
+            testPct: experiment?.config.testPct ?? 25,
+            minTradingDays: experiment?.config.minTradingDays ?? 750,
+            persist: true,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || '分群診斷運算失敗');
+        }
+        setDiagnostics(data as ClusteringDiagnostics);
+      } catch (err) {
+        setDiagnoseError(err instanceof Error ? err.message : '分群診斷發生錯誤');
+      } finally {
+        setDiagnoseBusy(false);
+      }
+    },
+    [experiment?.config.minTradingDays, experiment?.config.testPct, experiment?.config.trainPct]
+  );
 
-    const syncPromise = fetch('/api/data/sync-status')
-      .then(async (res) => {
-        if (res.ok) setSyncStatus((await res.json()) as DataSyncStatus);
-      })
-      .catch(() => undefined);
+  const fetchAllInitial = useCallback(
+    async (forceRefresh = false) => {
+      if (forceRefresh) setSyncing(true);
+      else setLoading(true);
+      setErrorMsg(null);
 
-    const expPromise = fetch('/api/rl/latest')
-      .then(async (res) => {
-        if (res.ok) {
-          const expData = (await res.json()) as RealExperimentResult;
-          setExperiment(expData);
-          if (expData.config?.clustering) {
-            setClusteringConfig(expData.config.clustering);
+      let fetchedServerSettings: UserSettingsPayload | null = null;
+      let fetchedExpData: RealExperimentResult | null = null;
+
+      const univPromise = fetch(`/api/market/universe${forceRefresh ? '?refresh=1' : ''}`)
+        .then(async (res) => {
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || '無法取得台股即時資料');
+          const parsed = data as MarketUniverseResponse;
+          setUniverse(parsed);
+          if (forceRefresh) {
+            setFreshness({
+              cachedTradeDate: parsed.meta.tradeDate,
+              latestMarketDate: parsed.meta.tradeDate,
+              expectedTaipeiDate: parsed.meta.tradeDate,
+              hasNewerDay: false,
+              checkedAt: new Date().toISOString(),
+              note: '已手動更新至最新交易日快照',
+            });
+          } else {
+            fetch('/api/market/check-freshness')
+              .then((fRes) => (fRes.ok ? fRes.json() : null))
+              .then((fData) => {
+                if (fData) setFreshness(fData as MarketFreshnessResponse);
+              })
+              .catch(() => undefined);
           }
-          if (expData.clusteringDiagnostics) {
-            setDiagnostics(expData.clusteringDiagnostics);
+        })
+        .catch((err) => {
+          setErrorMsg(err instanceof Error ? err.message : '資料同步失敗');
+        });
+
+      const syncPromise = fetch('/api/data/sync-status')
+        .then(async (res) => {
+          if (res.ok) setSyncStatus((await res.json()) as DataSyncStatus);
+        })
+        .catch(() => undefined);
+
+      const settingsPromise = fetch('/api/settings')
+        .then(async (res) => {
+          if (res.ok) {
+            fetchedServerSettings = (await res.json()) as UserSettingsPayload;
+          }
+        })
+        .catch(() => undefined);
+
+      const expPromise = fetch('/api/rl/latest')
+        .then(async (res) => {
+          if (res.ok) {
+            const expData = (await res.json()) as RealExperimentResult;
+            fetchedExpData = expData;
+            setExperiment(expData);
+            if (expData.config?.clustering) {
+              setClusteringConfig(expData.config.clustering);
+            }
+            if (expData.clusteringDiagnostics) {
+              setDiagnostics(expData.clusteringDiagnostics);
+            }
+          }
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          setLoading(false);
+        });
+
+      const crossPromise = fetch('/api/rl/cross-matrix/status')
+        .then(async (res) => {
+          if (res.ok) setCrossJob((await res.json()) as CrossFactorJobStatus);
+        })
+        .catch(() => undefined);
+
+      await Promise.allSettled([
+        univPromise,
+        syncPromise,
+        settingsPromise,
+        expPromise,
+        crossPromise,
+      ]);
+      setLoading(false);
+      setSyncing(false);
+
+      // Reconcile persisted user settings across browser localStorage and server disk
+      const localSettings = readLocalSettings();
+      const serverSettings = fetchedServerSettings as UserSettingsPayload | null;
+      let chosenSettings: UserSettingsPayload | null = null;
+
+      if (localSettings?.source === 'user' && serverSettings?.source === 'user') {
+        const localTs = Date.parse(localSettings.updatedAt) || 0;
+        const serverTs = Date.parse(serverSettings.updatedAt) || 0;
+        chosenSettings = localTs > serverTs ? localSettings : serverSettings;
+      } else if (localSettings?.source === 'user') {
+        chosenSettings = localSettings;
+      } else if (serverSettings?.source === 'user') {
+        chosenSettings = serverSettings;
+      }
+
+      if (chosenSettings && chosenSettings.source === 'user') {
+        writeLocalSettings(chosenSettings);
+        setClusteringConfig(chosenSettings.clusteringConfig);
+
+        // Push local preference back to server if localStorage was newer (e.g., after container restart)
+        if (
+          !serverSettings ||
+          serverSettings.source !== 'user' ||
+          !areClusteringConfigsEqual(
+            serverSettings.clusteringConfig,
+            chosenSettings.clusteringConfig
+          )
+        ) {
+          void fetch('/api/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(chosenSettings),
+          }).catch(() => undefined);
+        }
+
+        const loadedExp = fetchedExpData as RealExperimentResult | null;
+        if (
+          !reconciledOnceRef.current &&
+          (!loadedExp ||
+            !areClusteringConfigsEqual(
+              loadedExp.config.clustering,
+              chosenSettings.clusteringConfig
+            ))
+        ) {
+          reconciledOnceRef.current = true;
+          setReconcilingNotice(
+            `已偵測到您上次保存的分群設定（K=${chosenSettings.clusteringConfig.k} · ${CLUSTERING_ALGORITHMS[chosenSettings.clusteringConfig.algorithm].label}），正在自動更新分群光譜並重訓強化學習模型...`
+          );
+          try {
+            await handleRunDiagnose(chosenSettings.clusteringConfig);
+            await handleRunTraining(
+              buildMergedTrainConfig(
+                chosenSettings.clusteringConfig,
+                chosenSettings.rlHyperparams,
+                loadedExp
+              )
+            );
+          } finally {
+            setReconcilingNotice(null);
           }
         }
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        setLoading(false);
-      });
-
-    const crossPromise = fetch('/api/rl/cross-matrix/status')
-      .then(async (res) => {
-        if (res.ok) setCrossJob((await res.json()) as CrossFactorJobStatus);
-      })
-      .catch(() => undefined);
-
-    await Promise.allSettled([univPromise, syncPromise, expPromise, crossPromise]);
-    setLoading(false);
-    setSyncing(false);
-  }, []);
+      }
+    },
+    [buildMergedTrainConfig, handleRunDiagnose, handleRunTraining]
+  );
 
   useEffect(() => {
     fetchAllInitial(false);
   }, [fetchAllInitial]);
+
+  // Delayed single re-check on mount in case server boot background seed finished right after initial load
+  useEffect(() => {
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `/api/data/sync-status?minTradingDays=${experiment?.config.minTradingDays ?? 750}`
+        );
+        if (res.ok) {
+          setSyncStatus((await res.json()) as DataSyncStatus);
+        }
+      } catch {
+        // ignore
+      }
+    }, 2200);
+    return () => window.clearTimeout(timer);
+    // Run once shortly after mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Poll sync-status every 2.5s while background full-market download is running
   useEffect(() => {
@@ -210,79 +469,60 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [crossJob?.running]);
 
-  const handleRunDiagnose = async (cfg: ClusteringConfig) => {
-    setDiagnoseBusy(true);
-    setDiagnoseError(null);
-    setClusteringConfig(cfg);
-    try {
-      const res = await fetch('/api/clustering/diagnose', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          clustering: cfg,
-          trainPct: experiment?.config.trainPct ?? 60,
-          testPct: experiment?.config.testPct ?? 25,
-          minTradingDays: experiment?.config.minTradingDays ?? 750,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || '分群診斷運算失敗');
-      }
-      setDiagnostics(data as ClusteringDiagnostics);
-    } catch (err) {
-      setDiagnoseError(err instanceof Error ? err.message : '分群診斷發生錯誤');
-    } finally {
-      setDiagnoseBusy(false);
-    }
-  };
-
   const handleApplyClusteringAndGoToRL = async (cfg: ClusteringConfig) => {
+    const nowIso = new Date().toISOString();
+    const prevLocal = readLocalSettings();
+    const nextHyper =
+      prevLocal?.rlHyperparams ??
+      (experiment?.config
+        ? {
+            rlArchitecture: experiment.config.rlArchitecture,
+            trainPct: experiment.config.trainPct,
+            testPct: experiment.config.testPct,
+            minTradingDays: experiment.config.minTradingDays,
+            learningRate: experiment.config.learningRate,
+            gamma: experiment.config.gamma,
+            passes: experiment.config.passes,
+            txCostBps: experiment.config.txCostBps,
+          }
+        : undefined);
+
+    writeLocalSettings({
+      clusteringConfig: cfg,
+      rlHyperparams: nextHyper,
+      updatedAt: nowIso,
+      source: 'user',
+    });
+
+    void fetch('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        clusteringConfig: cfg,
+        rlHyperparams: nextHyper,
+        updatedAt: nowIso,
+      }),
+    }).catch(() => undefined);
+
     await handleRunDiagnose(cfg);
+
+    setCrossJob((prev) =>
+      prev?.result && !areClusteringConfigsEqual(prev.result.clusteringConfig, cfg)
+        ? { ...prev, result: null }
+        : prev
+    );
     setActiveClusterId(0);
+    setExplorerClusterFilter('all');
     setActiveTab('rl-lab');
+
+    // Confirmed Decision 1: immediately force RL retraining and overwrite persisted experiment records
+    void handleRunTraining(buildMergedTrainConfig(cfg, nextHyper, experiment));
   };
 
-  const handleRunTraining = async (config: TrainConfig) => {
-    setTrainingBusy(true);
-    setTrainingError(null);
-    try {
-      const res = await fetch('/api/rl/train', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(config),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || '訓練執行失敗');
-      }
-      const expData = data as RealExperimentResult;
-      setExperiment(expData);
-      if (expData.config?.clustering) {
-        setClusteringConfig(expData.config.clustering);
-      }
-      if (expData.clusteringDiagnostics) {
-        setDiagnostics(expData.clusteringDiagnostics);
-      }
-      if (activeClusterId >= expData.clusters.length) {
-        setActiveClusterId(0);
-      }
-      if (
-        typeof explorerClusterFilter === 'number' &&
-        explorerClusterFilter >= expData.clusters.length
-      ) {
-        setExplorerClusterFilter('all');
-      }
-
-      const syncRes = await fetch(`/api/data/sync-status?minTradingDays=${config.minTradingDays}`);
-      if (syncRes.ok) {
-        setSyncStatus((await syncRes.json()) as DataSyncStatus);
-      }
-    } catch (err) {
-      setTrainingError(err instanceof Error ? err.message : '訓練發生錯誤');
-    } finally {
-      setTrainingBusy(false);
-    }
+  const handleRetrainWithLatestData = async () => {
+    await handleRunTraining(
+      buildMergedTrainConfig(clusteringConfig, readLocalSettings()?.rlHyperparams, experiment)
+    );
   };
 
   const handleStartCrossMatrix = async (passesPerArch: number) => {
@@ -677,6 +917,24 @@ export default function App() {
 
         {/* Main Analytical Viewport */}
         <main className="flex-1 px-4 lg:px-8 py-6 max-w-[1440px] w-full mx-auto space-y-6">
+          <WorkflowStepper
+            items={NAV_ITEMS}
+            activeId={activeTab}
+            onSelect={setActiveTab}
+            clusteringConfig={clusteringConfig}
+            experiment={experiment}
+            syncStatus={syncStatus}
+            trainingBusy={trainingBusy}
+            diagnoseBusy={diagnoseBusy}
+            crossJob={crossJob}
+            isSpectrumPreview={Boolean(
+              diagnostics &&
+                (!experiment ||
+                  !areClusteringConfigsEqual(diagnostics.config, experiment.config.clustering))
+            )}
+            reconcilingNotice={reconcilingNotice}
+          />
+
           {errorMsg && (
             <div className="p-4 border border-rose-900/70 bg-rose-950/30 rounded-lg text-xs text-rose-300 flex items-center justify-between gap-4">
               <span>{errorMsg}</span>
@@ -696,14 +954,20 @@ export default function App() {
                 universe={universe}
                 experiment={experiment}
                 syncStatus={syncStatus}
+                trainingBusy={trainingBusy}
+                onStartFullSync={handleStartFullSync}
+                onPauseFullSync={handlePauseFullSync}
+                onRetrainWithLatestData={handleRetrainWithLatestData}
               />
             )}
 
             {activeTab === 'clustering-diag' && (
               <ClusteringDiagnosticsSection
                 clusteringConfig={clusteringConfig}
+                appliedExperimentConfig={experiment?.config.clustering ?? null}
                 diagnostics={diagnostics}
                 diagnoseBusy={diagnoseBusy}
+                trainingBusy={trainingBusy}
                 diagnoseError={diagnoseError}
                 onRunDiagnose={handleRunDiagnose}
                 onApplyAndGoToRL={handleApplyClusteringAndGoToRL}
@@ -714,6 +978,8 @@ export default function App() {
               <ClusteringExplorer
                 universe={universe}
                 experiment={experiment}
+                diagnostics={diagnostics}
+                trainingBusy={trainingBusy}
                 selectedClusterId={explorerClusterFilter}
                 onSelectClusterId={setExplorerClusterFilter}
               />
@@ -723,14 +989,11 @@ export default function App() {
               <RLTrainingLab
                 experiment={experiment}
                 clusteringConfig={clusteringConfig}
-                syncStatus={syncStatus}
                 selectedClusterId={activeClusterId}
                 onSelectClusterId={setActiveClusterId}
                 trainingBusy={trainingBusy}
                 trainingError={trainingError}
                 onRunTraining={handleRunTraining}
-                onStartFullSync={handleStartFullSync}
-                onPauseFullSync={handlePauseFullSync}
                 onNavigateToClusteringDiag={() => setActiveTab('clustering-diag')}
               />
             )}
@@ -785,12 +1048,6 @@ export default function App() {
               />
             )}
           </>
-
-          <WorkflowStepper
-            items={NAV_ITEMS}
-            activeId={activeTab}
-            onSelect={setActiveTab}
-          />
         </main>
       </div>
     </div>

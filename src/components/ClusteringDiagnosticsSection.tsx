@@ -10,12 +10,15 @@ import {
   DistanceMetricId,
   StandardizationId,
   StockBoundaryAuditRow,
+  areClusteringConfigsEqual,
 } from '../shared/quantModel';
 
 interface ClusteringDiagnosticsSectionProps {
   clusteringConfig: ClusteringConfig;
+  appliedExperimentConfig?: ClusteringConfig | null;
   diagnostics: ClusteringDiagnostics | null;
   diagnoseBusy: boolean;
+  trainingBusy?: boolean;
   diagnoseError: string | null;
   onRunDiagnose: (cfg: ClusteringConfig) => Promise<void>;
   onApplyAndGoToRL: (cfg: ClusteringConfig) => void;
@@ -42,8 +45,10 @@ const STD_OPTIONS: Array<{ id: StandardizationId; label: string }> = [
 
 export const ClusteringDiagnosticsSection: React.FC<ClusteringDiagnosticsSectionProps> = ({
   clusteringConfig,
+  appliedExperimentConfig,
   diagnostics,
   diagnoseBusy,
+  trainingBusy = false,
   diagnoseError,
   onRunDiagnose,
   onApplyAndGoToRL,
@@ -158,7 +163,10 @@ export const ClusteringDiagnosticsSection: React.FC<ClusteringDiagnosticsSection
       : [...filtered].sort((a, b) => b.margin - a.margin);
   }, [diagnostics?.boundaryAudit, boundaryClusterFilter, boundarySort, searchQuery]);
 
-  const isDirty = JSON.stringify(draft) !== JSON.stringify(diagnostics?.config ?? clusteringConfig);
+  const isDirty = !areClusteringConfigsEqual(draft, diagnostics?.config ?? clusteringConfig);
+  const needsRetrainSync =
+    Boolean(appliedExperimentConfig) &&
+    !areClusteringConfigsEqual(draft, appliedExperimentConfig);
 
   return (
     <div className="space-y-6">
@@ -173,6 +181,9 @@ export const ClusteringDiagnosticsSection: React.FC<ClusteringDiagnosticsSection
           </h2>
           <p className="text-xs text-slate-400 font-mono-tabular">
             訓練區間 {diagnostics?.trainDateRange ?? '--'} · {activeAlgoMeta.label} · K={draft.k} · {draft.distanceMetric} · {draft.standardization} · 動能 {draft.momentumWindowDays}D
+            {needsRetrainSync && appliedExperimentConfig
+              ? ` · 注意：目前 RL 訓練紀錄為 K=${appliedExperimentConfig.k}，點選右側套用將儲存並自動重訓`
+              : ''}
           </p>
         </div>
 
@@ -187,11 +198,21 @@ export const ClusteringDiagnosticsSection: React.FC<ClusteringDiagnosticsSection
           </button>
           <button
             type="button"
+            disabled={diagnoseBusy || trainingBusy}
             onClick={() => onApplyAndGoToRL(draft)}
-            className="px-3.5 py-2 text-xs font-medium bg-sky-500 text-slate-950 rounded-md hover:bg-sky-400 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            className="px-3.5 py-2 text-xs font-medium bg-sky-500 text-slate-950 rounded-md hover:bg-sky-400 disabled:opacity-60 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
-            套用並前往強化學習訓練
-            <ArrowRight className="w-3.5 h-3.5" />
+            {trainingBusy ? (
+              <>
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                正在自動重訓 K={draft.k} 模型...
+              </>
+            ) : (
+              <>
+                套用 K={draft.k} 並自動重訓模型
+                <ArrowRight className="w-3.5 h-3.5" />
+              </>
+            )}
           </button>
         </div>
       </section>

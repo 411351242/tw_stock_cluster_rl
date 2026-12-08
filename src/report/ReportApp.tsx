@@ -282,6 +282,29 @@ export default function ReportApp() {
         </header>
 
         <main className="flex-1 px-4 lg:px-8 py-6 max-w-[1440px] w-full mx-auto space-y-6">
+          <WorkflowStepper
+            items={NAV_ITEMS}
+            activeId={activeTab}
+            onSelect={setActiveTab}
+            clusteringConfig={snapshot?.experiment.config.clustering}
+            experiment={snapshot?.experiment ?? null}
+            syncStatus={snapshot?.syncStatus ?? null}
+            crossJob={
+              snapshot?.crossMatrix
+                ? {
+                    jobId: 'snapshot',
+                    running: false,
+                    completedCount: 4,
+                    totalCount: 4,
+                    currentArch: null,
+                    error: null,
+                    result: snapshot.crossMatrix,
+                  }
+                : null
+            }
+            readOnlySnapshot
+          />
+
           {errorMsg && (
             <div className="p-4 border border-rose-900/70 bg-rose-950/30 rounded-lg text-xs text-rose-300">
               {errorMsg}
@@ -372,12 +395,6 @@ export default function ReportApp() {
               )}
             </>
           )}
-
-          <WorkflowStepper
-            items={NAV_ITEMS}
-            activeId={activeTab}
-            onSelect={setActiveTab}
-          />
         </main>
       </div>
     </div>

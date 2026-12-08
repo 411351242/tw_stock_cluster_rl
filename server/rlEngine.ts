@@ -33,6 +33,9 @@ import {
   TrainingPassTrace,
 } from '../src/shared/quantModel.ts';
 import {
+  areClusteringConfigsEqual,
+} from '../src/shared/quantModel.ts';
+import {
   AnovaMetricKey,
   MultiMetricAnovaReport,
   StockAnovaObs,
@@ -44,6 +47,11 @@ import {
   ensurePrioritySeedCached,
   getAllCachedSeries,
 } from './historyStore.ts';
+import {
+  invalidateStaleNlpCache,
+  loadUserSettings,
+  saveUserSettings,
+} from './settingsStore.ts';
 
 const FEATURE_DIM = 8; // [bias, ret1d, ret5d, ret20d, vol20d, ma20Gap, rsiNorm, volRatio]
 const ACTIONS = [-1, 0, 1] as const; // 0: Defensive (-1), 1: Cash (0), 2: Long (+1)
@@ -1527,6 +1535,28 @@ function saveCrossMatrixToDisk(matrix: CrossFactorMatrixResult): void {
   }
 }
 
+export function invalidateCrossFactorMatrixCache(): void {
+  latestCrossMatrix = null;
+  if (!crossJobState.running) {
+    crossJobState = {
+      jobId: '',
+      running: false,
+      completedCount: 0,
+      totalCount: 4,
+      currentArch: null,
+      error: null,
+      result: null,
+    };
+  }
+  try {
+    if (fs.existsSync(CROSS_MATRIX_CACHE_FILE)) {
+      fs.unlinkSync(CROSS_MATRIX_CACHE_FILE);
+    }
+  } catch {
+    // Non-fatal unlink error
+  }
+}
+
 export function getLatestExperimentResult(): RealExperimentResult | null {
   hydrateRLCachesFromDisk();
   return latestExperimentCache;
@@ -1988,21 +2018,26 @@ export async function runRealClusterVsGammaExperiment(
 ): Promise<RealExperimentResult> {
   const startedAt = Date.now();
   await ensurePrioritySeedCached();
+  const savedSettings = loadUserSettings();
+  const savedHyper = savedSettings.rlHyperparams;
 
-  const rawArch = partialConfig?.rlArchitecture;
+  const rawArch = partialConfig?.rlArchitecture ?? savedHyper?.rlArchitecture;
   const rlArchitecture: RLArchitectureId = VALID_ARCHS.includes(rawArch as RLArchitectureId)
     ? (rawArch as RLArchitectureId)
     : DEFAULT_TRAIN_CONFIG.rlArchitecture;
 
-  const rawTrain = Number(partialConfig?.trainPct ?? DEFAULT_TRAIN_CONFIG.trainPct);
-  const rawTest = Number(partialConfig?.testPct ?? DEFAULT_TRAIN_CONFIG.testPct);
-  const rawReserve = Number(partialConfig?.reservePct ?? DEFAULT_TRAIN_CONFIG.reservePct);
+  const rawTrain = Number(partialConfig?.trainPct ?? savedHyper?.trainPct ?? DEFAULT_TRAIN_CONFIG.trainPct);
+  const rawTest = Number(partialConfig?.testPct ?? savedHyper?.testPct ?? DEFAULT_TRAIN_CONFIG.testPct);
+  const rawReserve = Number(partialConfig?.reservePct ?? (100 - rawTrain - rawTest));
   const sumPct = rawTrain + rawTest + rawReserve || 100;
 
   const normTrain = Math.round((rawTrain / sumPct) * 100);
   const normTest = Math.round((rawTest / sumPct) * 100);
 
-  const clustering = sanitizeClusteringConfig(partialConfig?.clustering);
+  const clustering = sanitizeClusteringConfig(
+    partialConfig?.clustering ??
+      (savedSettings.source === 'user' ? savedSettings.clusteringConfig : undefined)
+  );
 
   const config: TrainConfig = {
     rlArchitecture,
@@ -2010,18 +2045,26 @@ export async function runRealClusterVsGammaExperiment(
     testPct: normTest,
     reservePct: Math.max(5, 100 - normTrain - normTest),
     minTradingDays: clamp(
-      Number(partialConfig?.minTradingDays ?? DEFAULT_TRAIN_CONFIG.minTradingDays),
+      Number(partialConfig?.minTradingDays ?? savedHyper?.minTradingDays ?? DEFAULT_TRAIN_CONFIG.minTradingDays),
       250,
       1150
     ),
     learningRate: clamp(
-      Number(partialConfig?.learningRate ?? DEFAULT_TRAIN_CONFIG.learningRate),
+      Number(partialConfig?.learningRate ?? savedHyper?.learningRate ?? DEFAULT_TRAIN_CONFIG.learningRate),
       0.0005,
       0.05
     ),
-    gamma: clamp(Number(partialConfig?.gamma ?? DEFAULT_TRAIN_CONFIG.gamma), 0.5, 0.99),
-    passes: clamp(Math.round(Number(partialConfig?.passes ?? DEFAULT_TRAIN_CONFIG.passes)), 3, 20),
-    txCostBps: clamp(Number(partialConfig?.txCostBps ?? DEFAULT_TRAIN_CONFIG.txCostBps), 0, 50),
+    gamma: clamp(Number(partialConfig?.gamma ?? savedHyper?.gamma ?? DEFAULT_TRAIN_CONFIG.gamma), 0.5, 0.99),
+    passes: clamp(
+      Math.round(Number(partialConfig?.passes ?? savedHyper?.passes ?? DEFAULT_TRAIN_CONFIG.passes)),
+      3,
+      20
+    ),
+    txCostBps: clamp(
+      Number(partialConfig?.txCostBps ?? savedHyper?.txCostBps ?? DEFAULT_TRAIN_CONFIG.txCostBps),
+      0,
+      50
+    ),
     clustering,
   };
 
@@ -2091,6 +2134,28 @@ export async function runRealClusterVsGammaExperiment(
     featureMeans,
     featureStds,
   });
+
+  // Keep user-settings disk persistence synchronized and invalidate stale cross-matrix / NLP caches
+  saveUserSettings({
+    clusteringConfig: config.clustering,
+    rlHyperparams: {
+      rlArchitecture: config.rlArchitecture,
+      trainPct: config.trainPct,
+      testPct: config.testPct,
+      minTradingDays: config.minTradingDays,
+      learningRate: config.learningRate,
+      gamma: config.gamma,
+      passes: config.passes,
+      txCostBps: config.txCostBps,
+    },
+  });
+  if (
+    latestCrossMatrix &&
+    !areClusteringConfigsEqual(latestCrossMatrix.clusteringConfig, config.clustering)
+  ) {
+    invalidateCrossFactorMatrixCache();
+  }
+  invalidateStaleNlpCache(result.runId);
 
   return result;
 }

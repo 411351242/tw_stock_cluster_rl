@@ -9,6 +9,7 @@ import {
 import {
   CLUSTERING_ALGORITHMS,
   CLUSTER_PROFILES,
+  ClusteringDiagnostics,
   MarketType,
   MarketUniverseResponse,
   RL_ARCHITECTURES,
@@ -17,11 +18,14 @@ import {
   StockHistoryResponse,
   StockTimeSeriesDetail,
   StockVerificationRow,
+  areClusteringConfigsEqual,
 } from '../shared/quantModel';
 
 interface ClusteringExplorerProps {
   universe: MarketUniverseResponse | null;
   experiment: RealExperimentResult | null;
+  diagnostics?: ClusteringDiagnostics | null;
+  trainingBusy?: boolean;
   selectedClusterId: number | 'all';
   onSelectClusterId: (id: number | 'all') => void;
 }
@@ -29,9 +33,14 @@ interface ClusteringExplorerProps {
 type SpectrumMode = 'train_5y' | 'snapshot_1d';
 type AxisMode = 'pca' | 'risk_return';
 
+interface Display5YStockRow extends StockVerificationRow {
+  pendingRetrain: boolean;
+}
+
 export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
   universe,
   experiment,
+  diagnostics,
   selectedClusterId,
   onSelectClusterId,
 }) => {
@@ -40,9 +49,9 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [axisMode, setAxisMode] = useState<AxisMode>('pca');
 
-  const [selected5YStock, setSelected5YStock] = useState<StockVerificationRow | null>(null);
+  const [selected5YStock, setSelected5YStock] = useState<Display5YStockRow | null>(null);
   const [hovered5YStock, setHovered5YStock] = useState<{
-    stock: StockVerificationRow;
+    stock: Display5YStockRow;
     x: number;
     y: number;
   } | null>(null);
@@ -65,19 +74,121 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
+  const isPreviewFromDiagnostics = Boolean(
+    diagnostics &&
+      (!experiment ||
+        !areClusteringConfigsEqual(diagnostics.config, experiment.config.clustering))
+  );
+
   const activeArchMeta = experiment
     ? RL_ARCHITECTURES[experiment.config.rlArchitecture]
     : RL_ARCHITECTURES.TD_Q_LEARNING;
-  const activeAlgoMeta = experiment
-    ? CLUSTERING_ALGORITHMS[experiment.config.clustering.algorithm]
-    : CLUSTERING_ALGORITHMS.KMEANS_QUANTILE;
-  const kCount = experiment?.config.clustering.k ?? 6;
+  const activeAlgoMeta =
+    isPreviewFromDiagnostics && diagnostics
+      ? CLUSTERING_ALGORITHMS[diagnostics.config.algorithm]
+      : experiment
+        ? CLUSTERING_ALGORITHMS[experiment.config.clustering.algorithm]
+        : CLUSTERING_ALGORITHMS.KMEANS_QUANTILE;
+  const kCount =
+    isPreviewFromDiagnostics && diagnostics
+      ? diagnostics.config.k
+      : (experiment?.config.clustering.k ?? 6);
+
+  const active5YClusters = useMemo(() => {
+    if (isPreviewFromDiagnostics && diagnostics) {
+      return diagnostics.perClusterQuality.map((pq) => {
+        const members = diagnostics.boundaryAudit.filter(
+          (b) => b.assignedClusterId === pq.clusterId
+        );
+        const denom = Math.max(1, members.length);
+        const pcaX = members.reduce((s, m) => s + m.pcaX, 0) / denom;
+        const pcaY = members.reduce((s, m) => s + m.pcaY, 0) / denom;
+        const annualVolPct =
+          members.reduce((s, m) => s + (m.features?.annualVol ?? 0), 0) / denom;
+        const momentum60dPct =
+          members.reduce((s, m) => s + (m.features?.momentum ?? 0), 0) / denom;
+        return {
+          clusterId: pq.clusterId,
+          modelName: pq.modelName,
+          label: pq.label,
+          color: pq.color,
+          memberCount: pq.memberCount,
+          centroid: {
+            pcaX,
+            pcaY,
+            annualVolPct,
+            momentum60dPct,
+          },
+        };
+      });
+    }
+    return (experiment?.clusters ?? []).map((c) => ({
+      clusterId: c.clusterId,
+      modelName: c.modelName,
+      label: c.label,
+      color: c.color,
+      memberCount: c.memberCount,
+      centroid: {
+        pcaX: c.centroid.pcaX,
+        pcaY: c.centroid.pcaY,
+        annualVolPct: c.centroid.annualVolPct,
+        momentum60dPct: c.centroid.momentum60dPct,
+      },
+    }));
+  }, [isPreviewFromDiagnostics, diagnostics, experiment]);
+
+  const all5YStocks = useMemo<Display5YStockRow[]>(() => {
+    if (isPreviewFromDiagnostics && diagnostics) {
+      const expByCode = new Map(
+        (experiment?.stockResults ?? []).map((s) => [s.code, s] as const)
+      );
+      return diagnostics.boundaryAudit.map((b) => {
+        const prev = expByCode.get(b.code);
+        return {
+          code: b.code,
+          name: b.name,
+          market: b.market,
+          sector: b.sector,
+          clusterId: b.assignedClusterId,
+          modelName: b.assignedModelName,
+          trainAnnualVolPct: b.features?.annualVol ?? 0,
+          trainMom60dPct: b.features?.momentum ?? 0,
+          trainMaxDrawdownPct: b.features?.maxDrawdown ?? 0,
+          trainDownsideVolPct: b.features?.downsideVol ?? 0,
+          trainTrendR2: b.features?.trendR2 ?? 0,
+          pcaX: b.pcaX,
+          pcaY: b.pcaY,
+          silhouette: b.silhouette,
+          boundaryMargin: b.margin,
+          nearestAltClusterId: b.nearestAltClusterId,
+          testClusterReturnPct: prev?.testClusterReturnPct ?? 0,
+          testGammaReturnPct: prev?.testGammaReturnPct ?? 0,
+          testClusterDirAcc: prev?.testClusterDirAcc ?? 0,
+          testGammaDirAcc: prev?.testGammaDirAcc ?? 0,
+          reserveClusterReturnPct: prev?.reserveClusterReturnPct ?? 0,
+          reserveGammaReturnPct: prev?.reserveGammaReturnPct ?? 0,
+          outperformanceTestPct: prev?.outperformanceTestPct ?? 0,
+          pendingRetrain: true,
+        };
+      });
+    }
+    return (experiment?.stockResults ?? []).map((s) => ({
+      ...s,
+      pendingRetrain: false,
+    }));
+  }, [isPreviewFromDiagnostics, diagnostics, experiment]);
+
+  // Reset cluster filter if out of range after K reduction
+  useEffect(() => {
+    if (typeof selectedClusterId === 'number' && selectedClusterId >= kCount) {
+      onSelectClusterId('all');
+    }
+  }, [selectedClusterId, kCount, onSelectClusterId]);
 
   // --- Filtered datasets for both modes ---
   const filtered5YStocks = useMemo(() => {
-    const all = experiment?.stockResults ?? [];
     const q = searchQuery.trim().toLowerCase();
-    return all.filter((s) => {
+    return all5YStocks.filter((s) => {
       if (marketFilter !== 'ALL' && s.market !== marketFilter) return false;
       if (selectedClusterId !== 'all' && s.clusterId !== selectedClusterId) return false;
       if (
@@ -90,7 +201,7 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
       }
       return true;
     });
-  }, [experiment, marketFilter, selectedClusterId, searchQuery]);
+  }, [all5YStocks, marketFilter, selectedClusterId, searchQuery]);
 
   const filteredSnapshotStocks = useMemo(() => {
     const all = universe?.stocks ?? [];
@@ -110,15 +221,22 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
     });
   }, [universe, marketFilter, selectedClusterId, searchQuery]);
 
-  // Default selections
+  // Default selections & sync when cluster assignment updates
   useEffect(() => {
-    if (!experiment?.stockResults.length) return;
-    if (!selected5YStock || !experiment.stockResults.some((s) => s.code === selected5YStock.code)) {
-      const tsmc =
-        experiment.stockResults.find((s) => s.code === '2330') ?? experiment.stockResults[0];
+    if (!all5YStocks.length) return;
+    const matched = selected5YStock
+      ? all5YStocks.find((s) => s.code === selected5YStock.code)
+      : null;
+    if (!matched) {
+      const tsmc = all5YStocks.find((s) => s.code === '2330') ?? all5YStocks[0];
       setSelected5YStock(tsmc);
+    } else if (
+      matched.clusterId !== selected5YStock?.clusterId ||
+      matched.pendingRetrain !== selected5YStock?.pendingRetrain
+    ) {
+      setSelected5YStock(matched);
     }
-  }, [experiment, selected5YStock]);
+  }, [all5YStocks, selected5YStock]);
 
   useEffect(() => {
     if (!universe?.stocks.length) return;
@@ -309,9 +427,9 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
     ctx.textAlign = 'center';
     ctx.fillText(bounds.labelX, pad.left + plotW / 2, height - 6);
 
-    if (spectrumMode === 'train_5y' && experiment) {
-      // Draw cluster centroid ellipses from real 5-year Train-set K-Means
-      experiment.clusters.forEach((c) => {
+    if (spectrumMode === 'train_5y' && active5YClusters.length > 0) {
+      // Draw cluster centroid ellipses from real 5-year Train-set clustering (live diagnostics or trained experiment)
+      active5YClusters.forEach((c) => {
         if (c.memberCount === 0) return;
         if (selectedClusterId !== 'all' && selectedClusterId !== c.clusterId) return;
         const cx = toX(axisMode === 'pca' ? c.centroid.pcaX : c.centroid.annualVolPct);
@@ -335,7 +453,7 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
         const y = toY(vy);
         if (x < pad.left || x > width - pad.right || y < pad.top || y > height - pad.bottom) return;
 
-        const color = experiment.clusters[stock.clusterId]?.color ?? '#94A3B8';
+        const color = active5YClusters[stock.clusterId]?.color ?? '#94A3B8';
         const isSelected = selected5YStock?.code === stock.code;
         const isHovered = hovered5YStock?.stock.code === stock.code;
 
@@ -354,7 +472,7 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
       });
 
       ctx.globalAlpha = 1;
-      experiment.clusters.forEach((c) => {
+      active5YClusters.forEach((c) => {
         if (c.memberCount === 0) return;
         if (selectedClusterId !== 'all' && selectedClusterId !== c.clusterId) return;
         const cx = toX(axisMode === 'pca' ? c.centroid.pcaX : c.centroid.annualVolPct);
@@ -433,7 +551,7 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
     }
   }, [
     spectrumMode,
-    experiment,
+    active5YClusters,
     filtered5YStocks,
     filteredSnapshotStocks,
     axisMode,
@@ -466,7 +584,7 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
     let bestDist = 196; // 14px radius squared
 
     if (spectrumMode === 'train_5y') {
-      let closest: StockVerificationRow | null = null;
+      let closest: Display5YStockRow | null = null;
       for (const s of filtered5YStocks) {
         const sx = toX(axisMode === 'pca' ? s.pcaX : s.trainAnnualVolPct);
         const sy = toY(axisMode === 'pca' ? s.pcaY : s.trainMom60dPct);
@@ -630,8 +748,8 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
   }, [historyData]);
 
   const clusterButtons =
-    spectrumMode === 'train_5y' && experiment
-      ? experiment.clusters.map((c) => ({
+    spectrumMode === 'train_5y' && active5YClusters.length > 0
+      ? active5YClusters.map((c) => ({
           id: c.clusterId,
           shortLabel: c.modelName,
           fullName: c.label,
@@ -645,9 +763,9 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
         }));
 
   const active5YCluster =
-    selected5YStock && experiment
-      ? experiment.clusters[selected5YStock.clusterId]
-      : experiment?.clusters[0];
+    selected5YStock && active5YClusters.length > 0
+      ? active5YClusters[selected5YStock.clusterId] ?? active5YClusters[0]
+      : active5YClusters[0];
   const activeSnapshotProfile = selectedSnapshotStock
     ? CLUSTER_PROFILES[selectedSnapshotStock.clusterId]
     : CLUSTER_PROFILES[0];
@@ -669,7 +787,7 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
                     : 'text-slate-400 hover:text-slate-100'
                 }`}
               >
-                五年期訓練集分群（1～{experiment?.config.clustering.k ?? 6} 群）
+                五年期訓練集分群（1～{kCount} 群）
               </button>
               <button
                 type="button"
@@ -837,8 +955,9 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
                   <span className="text-slate-300">動能 {hovered5YStock.stock.trainMom60dPct >= 0 ? '+' : ''}{hovered5YStock.stock.trainMom60dPct.toFixed(1)}%</span>
                 </div>
                 <div className="text-[11px] font-mono-tabular mt-1 text-slate-400">
-                  測試超額 Δ {hovered5YStock.stock.outperformanceTestPct >= 0 ? '+' : ''}
-                  {hovered5YStock.stock.outperformanceTestPct.toFixed(1)}% (vs. 未分群之對照模型)
+                  {hovered5YStock.stock.pendingRetrain
+                    ? 'RL 樣本外超額效益 Δ：待重訓同步'
+                    : `測試超額 Δ ${hovered5YStock.stock.outperformanceTestPct >= 0 ? '+' : ''}${hovered5YStock.stock.outperformanceTestPct.toFixed(1)}% (vs. 未分群之對照模型)`}
                 </div>
               </div>
             )}
@@ -917,14 +1036,20 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
                   </div>
                   <div className="text-right font-mono-tabular">
                     <div className="text-xs text-slate-400">測試集超額 vs. 未分群對照</div>
-                    <div
-                      className={`text-lg font-semibold ${
-                        selected5YStock.outperformanceTestPct >= 0 ? 'text-sky-400' : 'text-amber-400'
-                      }`}
-                    >
-                      {selected5YStock.outperformanceTestPct >= 0 ? '+' : ''}
-                      {selected5YStock.outperformanceTestPct.toFixed(2)}%
-                    </div>
+                    {selected5YStock.pendingRetrain ? (
+                      <div className="text-sm font-medium text-amber-400 mt-0.5">
+                        待重訓同步
+                      </div>
+                    ) : (
+                      <div
+                        className={`text-lg font-semibold ${
+                          selected5YStock.outperformanceTestPct >= 0 ? 'text-sky-400' : 'text-amber-400'
+                        }`}
+                      >
+                        {selected5YStock.outperformanceTestPct >= 0 ? '+' : ''}
+                        {selected5YStock.outperformanceTestPct.toFixed(2)}%
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -1121,36 +1246,50 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
                     <div className="grid grid-cols-2 gap-3 text-xs font-mono-tabular">
                       <div className="bg-[#0D131F] border border-slate-800 rounded-md p-3 space-y-1">
                         <div className="text-[11px] text-slate-400 font-sans">測試集策略報酬 ({selected5YStock.modelName} vs. 未分群對照)</div>
-                        <div className="flex items-baseline justify-between">
-                          <span className="text-sky-400 font-semibold">
-                            {selected5YStock.testClusterReturnPct >= 0 ? '+' : ''}
-                            {selected5YStock.testClusterReturnPct.toFixed(1)}%
-                          </span>
-                          <span className="text-amber-400 text-[11px]">
-                            未分群對照 {selected5YStock.testGammaReturnPct >= 0 ? '+' : ''}
-                            {selected5YStock.testGammaReturnPct.toFixed(1)}%
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-slate-400">
-                          方向準確率 {selected5YStock.testClusterDirAcc.toFixed(1)}% vs {selected5YStock.testGammaDirAcc.toFixed(1)}%
-                        </div>
+                        {selected5YStock.pendingRetrain ? (
+                          <div className="text-[11px] text-amber-400 py-1">待新分群強化學習重訓後計算</div>
+                        ) : (
+                          <>
+                            <div className="flex items-baseline justify-between">
+                              <span className="text-sky-400 font-semibold">
+                                {selected5YStock.testClusterReturnPct >= 0 ? '+' : ''}
+                                {selected5YStock.testClusterReturnPct.toFixed(1)}%
+                              </span>
+                              <span className="text-amber-400 text-[11px]">
+                                未分群對照 {selected5YStock.testGammaReturnPct >= 0 ? '+' : ''}
+                                {selected5YStock.testGammaReturnPct.toFixed(1)}%
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-400">
+                              方向準確率 {selected5YStock.testClusterDirAcc.toFixed(1)}% vs {selected5YStock.testGammaDirAcc.toFixed(1)}%
+                            </div>
+                          </>
+                        )}
                       </div>
 
                       <div className="bg-[#0D131F] border border-slate-800 rounded-md p-3 space-y-1">
                         <div className="text-[11px] text-slate-400 font-sans">近期保留集報酬 ({selected5YStock.modelName} vs. 未分群對照)</div>
-                        <div className="flex items-baseline justify-between">
-                          <span className="text-violet-400 font-semibold">
-                            {selected5YStock.reserveClusterReturnPct >= 0 ? '+' : ''}
-                            {selected5YStock.reserveClusterReturnPct.toFixed(1)}%
-                          </span>
-                          <span className="text-amber-400 text-[11px]">
-                            未分群對照 {selected5YStock.reserveGammaReturnPct >= 0 ? '+' : ''}
-                            {selected5YStock.reserveGammaReturnPct.toFixed(1)}%
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-slate-400">
-                          訓練波動 {selected5YStock.trainAnnualVolPct.toFixed(1)}% · 回撤 {selected5YStock.trainMaxDrawdownPct.toFixed(1)}%
-                        </div>
+                        {selected5YStock.pendingRetrain ? (
+                          <div className="text-[11px] text-amber-400 py-1">
+                            訓練波動 {selected5YStock.trainAnnualVolPct.toFixed(1)}% · 回撤 {selected5YStock.trainMaxDrawdownPct.toFixed(1)}%
+                          </div>
+                        ) : (
+                          <>
+                            <div className="flex items-baseline justify-between">
+                              <span className="text-violet-400 font-semibold">
+                                {selected5YStock.reserveClusterReturnPct >= 0 ? '+' : ''}
+                                {selected5YStock.reserveClusterReturnPct.toFixed(1)}%
+                              </span>
+                              <span className="text-amber-400 text-[11px]">
+                                未分群對照 {selected5YStock.reserveGammaReturnPct >= 0 ? '+' : ''}
+                                {selected5YStock.reserveGammaReturnPct.toFixed(1)}%
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-400">
+                              訓練波動 {selected5YStock.trainAnnualVolPct.toFixed(1)}% · 回撤 {selected5YStock.trainMaxDrawdownPct.toFixed(1)}%
+                            </div>
+                          </>
+                        )}
                       </div>
                     </div>
                   </>
@@ -1424,7 +1563,7 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-800/60 text-xs">
                 {filtered5YStocks.map((stock) => {
-                  const cluster = experiment?.clusters[stock.clusterId];
+                  const cluster = active5YClusters[stock.clusterId];
                   const isSelected = selected5YStock?.code === stock.code;
                   return (
                     <tr
@@ -1460,26 +1599,38 @@ export const ClusteringExplorer: React.FC<ClusteringExplorerProps> = ({
                         {stock.trainMom60dPct.toFixed(1)}%
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono-tabular whitespace-nowrap">
-                        <span className="text-sky-400 font-semibold">
-                          {stock.testClusterReturnPct >= 0 ? '+' : ''}
-                          {stock.testClusterReturnPct.toFixed(1)}%
-                        </span>
-                        <span className="text-slate-500 mx-1">/</span>
-                        <span className="text-amber-400/90">
-                          {stock.testGammaReturnPct >= 0 ? '+' : ''}
-                          {stock.testGammaReturnPct.toFixed(1)}%
-                        </span>
+                        {stock.pendingRetrain ? (
+                          <span className="text-slate-500">待重訓同步</span>
+                        ) : (
+                          <>
+                            <span className="text-sky-400 font-semibold">
+                              {stock.testClusterReturnPct >= 0 ? '+' : ''}
+                              {stock.testClusterReturnPct.toFixed(1)}%
+                            </span>
+                            <span className="text-slate-500 mx-1">/</span>
+                            <span className="text-amber-400/90">
+                              {stock.testGammaReturnPct >= 0 ? '+' : ''}
+                              {stock.testGammaReturnPct.toFixed(1)}%
+                            </span>
+                          </>
+                        )}
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono-tabular whitespace-nowrap">
-                        <span className="text-violet-400 font-semibold">
-                          {stock.reserveClusterReturnPct >= 0 ? '+' : ''}
-                          {stock.reserveClusterReturnPct.toFixed(1)}%
-                        </span>
-                        <span className="text-slate-500 mx-1">/</span>
-                        <span className="text-amber-400/90">
-                          {stock.reserveGammaReturnPct >= 0 ? '+' : ''}
-                          {stock.reserveGammaReturnPct.toFixed(1)}%
-                        </span>
+                        {stock.pendingRetrain ? (
+                          <span className="text-slate-500">待重訓同步</span>
+                        ) : (
+                          <>
+                            <span className="text-violet-400 font-semibold">
+                              {stock.reserveClusterReturnPct >= 0 ? '+' : ''}
+                              {stock.reserveClusterReturnPct.toFixed(1)}%
+                            </span>
+                            <span className="text-slate-500 mx-1">/</span>
+                            <span className="text-amber-400/90">
+                              {stock.reserveGammaReturnPct >= 0 ? '+' : ''}
+                              {stock.reserveGammaReturnPct.toFixed(1)}%
+                            </span>
+                          </>
+                        )}
                       </td>
                     </tr>
                   );

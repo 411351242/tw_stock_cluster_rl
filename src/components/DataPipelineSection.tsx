@@ -3,7 +3,10 @@ import {
   ArrowRight,
   Check,
   Copy,
+  Database,
   Download,
+  Pause,
+  Play,
   Search,
   ChevronLeft,
   ChevronRight,
@@ -24,6 +27,10 @@ interface DataPipelineSectionProps {
   universe: MarketUniverseResponse | null;
   experiment: RealExperimentResult | null;
   syncStatus: DataSyncStatus | null;
+  trainingBusy?: boolean;
+  onStartFullSync?: () => Promise<void>;
+  onPauseFullSync?: () => Promise<void>;
+  onRetrainWithLatestData?: () => void;
 }
 
 type DatasetScope = 'timeseries_5y' | 'snapshot_1d';
@@ -42,6 +49,10 @@ export const DataPipelineSection: React.FC<DataPipelineSectionProps> = ({
   universe,
   experiment,
   syncStatus,
+  trainingBusy = false,
+  onStartFullSync,
+  onPauseFullSync,
+  onRetrainWithLatestData,
 }) => {
   const [datasetScope, setDatasetScope] = useState<DatasetScope>('timeseries_5y');
 
@@ -332,6 +343,87 @@ export const DataPipelineSection: React.FC<DataPipelineSectionProps> = ({
           </button>
         </div>
       </section>
+
+      {/* Auto-Resume Full-Market 5-Year Historical Sync Monitor */}
+      {syncStatus && (
+        <section className="border border-slate-800/90 bg-[#111827] rounded-lg p-4 space-y-2.5">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-100">
+                <Database className="w-4 h-4 text-sky-400 shrink-0" />
+                <span>全市場五年期歷史日線背景接續抓取（開機自動啟動，略過已快取個股）</span>
+              </div>
+              <p className="text-[11px] text-slate-400 font-mono-tabular">
+                已補齊 {syncStatus.cachedCount.toLocaleString()} /{' '}
+                {syncStatus.totalUniverse.toLocaleString()} 檔上市櫃個股（
+                {syncStatus.totalUniverse > 0
+                  ? Math.min(100, Math.round((syncStatus.cachedCount / syncStatus.totalUniverse) * 100))
+                  : 0}
+                %）· 合格訓練樣本 {syncStatus.eligibleCount.toLocaleString()} 檔 · 新創／不足{' '}
+                {syncStatus.excludedNewCount.toLocaleString()} 檔
+                {syncStatus.running && syncStatus.currentBatchTicker
+                  ? ` · 正在接續抓取：${syncStatus.currentBatchTicker}`
+                  : syncStatus.cachedCount >= syncStatus.totalUniverse && syncStatus.totalUniverse > 0
+                    ? ' · 全市場五年期歷史序列已全數快取完成'
+                    : ' · 背景佇列已暫停，可隨時接續'}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {onRetrainWithLatestData &&
+                syncStatus.eligibleCount > (experiment?.eligibleStockCount ?? 0) && (
+                  <button
+                    type="button"
+                    disabled={trainingBusy}
+                    onClick={onRetrainWithLatestData}
+                    className="px-3 py-1.5 text-xs font-medium bg-sky-500 text-slate-950 rounded-md hover:bg-sky-400 disabled:opacity-50 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${trainingBusy ? 'animate-spin' : ''}`} />
+                    納入新增 {syncStatus.eligibleCount - (experiment?.eligibleStockCount ?? 0)} 檔重訓模型
+                  </button>
+                )}
+
+              {syncStatus.running ? (
+                onPauseFullSync && (
+                  <button
+                    type="button"
+                    onClick={onPauseFullSync}
+                    className="px-3 py-1.5 text-xs font-medium bg-amber-500 text-slate-950 rounded-md hover:bg-amber-400 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <Pause className="w-3.5 h-3.5" />
+                    暫停背景補齊
+                  </button>
+                )
+              ) : (
+                onStartFullSync &&
+                syncStatus.cachedCount < syncStatus.totalUniverse && (
+                  <button
+                    type="button"
+                    onClick={onStartFullSync}
+                    className="px-3 py-1.5 text-xs font-medium bg-[#161F30] text-slate-200 border border-slate-700 rounded-md hover:border-sky-500 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <Play className="w-3.5 h-3.5 text-sky-400" />
+                    接續抓取剩餘個股
+                  </button>
+                )
+              )}
+            </div>
+          </div>
+
+          <div className="w-full h-1.5 bg-[#090D16] rounded-full overflow-hidden border border-slate-800">
+            <div
+              className="h-full bg-sky-500 transition-all duration-300"
+              style={{
+                width: `${
+                  syncStatus.totalUniverse > 0
+                    ? Math.min(100, Math.round((syncStatus.cachedCount / syncStatus.totalUniverse) * 100))
+                    : 0
+                }%`,
+              }}
+            />
+          </div>
+        </section>
+      )}
 
       {datasetScope === 'timeseries_5y' ? (
         <>

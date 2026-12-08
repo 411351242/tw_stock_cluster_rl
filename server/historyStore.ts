@@ -443,13 +443,15 @@ export async function startFullMarketSync(): Promise<{ started: boolean; message
 
   syncRunning = true;
   syncAbortRequested = false;
+  failedCodesSet.clear();
 
-  // Run asynchronously in background
+  // Run asynchronously in background, skipping tickers already cached on disk
   (async () => {
     try {
       const roster = await getFullCompanyRoster();
       const prioritySet = new Set(PRIORITY_SEED_CODES);
       const pending = roster.filter((r) => !memorySeriesCache.has(r.code));
+      if (pending.length === 0) return;
       pending.sort((a, b) => Number(prioritySet.has(b.code)) - Number(prioritySet.has(a.code)));
       await runBatchQueue(pending, 6);
     } finally {
@@ -458,7 +460,7 @@ export async function startFullMarketSync(): Promise<{ started: boolean; message
     }
   })();
 
-  return { started: true, message: '已啟動全市場五年期日線批次抓取' };
+  return { started: true, message: '已啟動全市場五年期日線背景接續抓取' };
 }
 
 export function pauseFullMarketSync(): void {
