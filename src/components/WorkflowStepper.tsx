@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowLeft, ArrowRight, CheckCircle2, RefreshCw, RotateCcw } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckCircle2, RefreshCw, RotateCcw, Zap } from 'lucide-react';
 import {
   CLUSTERING_ALGORITHMS,
   ClusteringConfig,
@@ -28,6 +28,7 @@ interface WorkflowStepperProps<T extends string> {
   isSpectrumPreview?: boolean;
   reconcilingNotice?: string | null;
   readOnlySnapshot?: boolean;
+  isExpressMode?: boolean;
 }
 
 export function WorkflowStepper<T extends string>({
@@ -43,6 +44,7 @@ export function WorkflowStepper<T extends string>({
   isSpectrumPreview = false,
   reconcilingNotice = null,
   readOnlySnapshot = false,
+  isExpressMode = false,
 }: WorkflowStepperProps<T>) {
   const currentIdx = Math.max(
     0,
@@ -100,71 +102,112 @@ export function WorkflowStepper<T extends string>({
     >
       {/* Row 1: Step Navigation (Prev / Step Progress / Next) */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-        <div className="flex items-center justify-start">
-          {prevItem ? (
-            <button
-              type="button"
-              onClick={() => handleNavigate(prevItem.id)}
-              className="w-full sm:w-auto px-3.5 py-1.5 text-xs font-medium bg-[#161F30] text-slate-200 border border-slate-700/80 rounded-md hover:border-slate-500 hover:text-white transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5 shrink-0 text-slate-400" />
-              <span>上一步：{prevItem.index}. {prevItem.shortTitle}</span>
-            </button>
-          ) : (
-            <span className="text-xs text-slate-400 font-mono-tabular whitespace-nowrap px-1">
-              資料科學研究起點 · {currentItem?.index ?? '01'}
-            </span>
-          )}
-        </div>
+        {isExpressMode ? (
+          <>
+            <div className="flex items-center gap-2 text-xs text-sky-400 font-medium whitespace-nowrap">
+              <Zap className="w-3.5 h-3.5 shrink-0" />
+              <span>00. 快速實驗版 · 單頁整合工作台</span>
+            </div>
 
-        <div className="flex items-center justify-center gap-3">
-          <span className="text-xs font-mono-tabular text-slate-300 whitespace-nowrap">
-            步驟 <strong className="text-sky-400">{currentIdx + 1}</strong> / {items.length}
-            <span className="hidden lg:inline text-slate-400">
-              {' '}
-              · {currentItem?.shortTitle}
-            </span>
-          </span>
-          <div className="hidden md:flex items-center gap-1" aria-hidden="true">
-            {items.map((item, idx) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleNavigate(item.id)}
-                title={item.label}
-                className={`h-1.5 rounded-sm transition-colors cursor-pointer ${
-                  idx === currentIdx
-                    ? 'w-5 bg-sky-400'
-                    : idx < currentIdx
-                      ? 'w-2.5 bg-sky-500/45 hover:bg-sky-400/70'
-                      : 'w-2.5 bg-slate-700 hover:bg-slate-500'
-                }`}
-              />
-            ))}
-          </div>
-        </div>
+            <div className="flex items-center justify-center gap-3">
+              <span className="text-xs text-slate-400 whitespace-nowrap">
+                切換完整章節 01～09：
+              </span>
+              <div className="hidden md:flex items-center gap-1" aria-hidden="true">
+                {items.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleNavigate(item.id)}
+                    title={item.label}
+                    className="w-3 h-1.5 rounded-sm bg-slate-700 hover:bg-sky-400 transition-colors cursor-pointer"
+                  />
+                ))}
+              </div>
+            </div>
 
-        <div className="flex items-center justify-end">
-          {nextItem ? (
-            <button
-              type="button"
-              onClick={() => handleNavigate(nextItem.id)}
-              className="w-full sm:w-auto px-3.5 py-1.5 text-xs font-medium bg-sky-500 text-slate-950 rounded-md hover:bg-sky-400 transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <span>下一步：{nextItem.index}. {nextItem.shortTitle}</span>
-              <ArrowRight className="w-3.5 h-3.5 shrink-0" />
-            </button>
-          ) : firstItem ? (
-            <button
-              type="button"
-              onClick={() => handleNavigate(firstItem.id)}
-              className="w-full sm:w-auto px-3.5 py-1.5 text-xs font-medium bg-[#161F30] text-sky-300 border border-sky-500/40 rounded-md hover:bg-sky-500/15 transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-              <span>回到起點：{firstItem.index}. {firstItem.shortTitle}</span>
-            </button>
-          ) : null}
-        </div>
+            <div className="flex items-center justify-end">
+              {firstItem && (
+                <button
+                  type="button"
+                  onClick={() => handleNavigate(firstItem.id)}
+                  className="w-full sm:w-auto px-3.5 py-1.5 text-xs font-medium bg-[#161F30] text-slate-200 border border-slate-700/80 rounded-md hover:border-sky-500 hover:text-white transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <span>進入完整 9 步流程：{firstItem.index}. {firstItem.shortTitle}</span>
+                  <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                </button>
+              )}
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex items-center justify-start">
+              {prevItem ? (
+                <button
+                  type="button"
+                  onClick={() => handleNavigate(prevItem.id)}
+                  className="w-full sm:w-auto px-3.5 py-1.5 text-xs font-medium bg-[#161F30] text-slate-200 border border-slate-700/80 rounded-md hover:border-slate-500 hover:text-white transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                  <span>上一步：{prevItem.index}. {prevItem.shortTitle}</span>
+                </button>
+              ) : (
+                <span className="text-xs text-slate-400 font-mono-tabular whitespace-nowrap px-1">
+                  資料科學研究起點 · {currentItem?.index ?? '01'}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center justify-center gap-3">
+              <span className="text-xs font-mono-tabular text-slate-300 whitespace-nowrap">
+                步驟 <strong className="text-sky-400">{currentIdx + 1}</strong> / {items.length}
+                <span className="hidden lg:inline text-slate-400">
+                  {' '}
+                  · {currentItem?.shortTitle}
+                </span>
+              </span>
+              <div className="hidden md:flex items-center gap-1" aria-hidden="true">
+                {items.map((item, idx) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleNavigate(item.id)}
+                    title={item.label}
+                    className={`h-1.5 rounded-sm transition-colors cursor-pointer ${
+                      idx === currentIdx
+                        ? 'w-5 bg-sky-400'
+                        : idx < currentIdx
+                          ? 'w-2.5 bg-sky-500/45 hover:bg-sky-400/70'
+                          : 'w-2.5 bg-slate-700 hover:bg-slate-500'
+                    }`}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end">
+              {nextItem ? (
+                <button
+                  type="button"
+                  onClick={() => handleNavigate(nextItem.id)}
+                  className="w-full sm:w-auto px-3.5 py-1.5 text-xs font-medium bg-sky-500 text-slate-950 rounded-md hover:bg-sky-400 transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <span>下一步：{nextItem.index}. {nextItem.shortTitle}</span>
+                  <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                </button>
+              ) : firstItem ? (
+                <button
+                  type="button"
+                  onClick={() => handleNavigate(firstItem.id)}
+                  className="w-full sm:w-auto px-3.5 py-1.5 text-xs font-medium bg-[#161F30] text-sky-300 border border-sky-500/40 rounded-md hover:bg-sky-500/15 transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                  <span>回到起點：{firstItem.index}. {firstItem.shortTitle}</span>
+                </button>
+              ) : null}
+            </div>
+          </>
+        )}
       </div>
 
       {/* Row 2: Live Progress & Pipeline Status */}

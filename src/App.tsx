@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Sliders,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   ACADEMIC_CITATIONS,
@@ -24,6 +25,7 @@ import {
   DataSyncStatus,
   MarketFreshnessResponse,
   MarketUniverseResponse,
+  RLArchitectureId,
   RL_ARCHITECTURES,
   RealExperimentResult,
   TrainConfig,
@@ -45,8 +47,10 @@ import { BacktestComparison } from './components/BacktestComparison';
 import { NLPCitationsSection } from './components/NLPCitationsSection';
 import { DataPipelineSection } from './components/DataPipelineSection';
 import { WorkflowStepper } from './components/WorkflowStepper';
+import { ExpressWorkspace } from './components/ExpressWorkspace';
 
 export type ReportTab =
+  | 'express'
   | 'data-pipeline'
   | 'clustering-diag'
   | 'clustering'
@@ -57,8 +61,10 @@ export type ReportTab =
   | 'overview'
   | 'nlp-citations';
 
+type PipelineTab = Exclude<ReportTab, 'express'>;
+
 const NAV_ITEMS: Array<{
-  id: ReportTab;
+  id: PipelineTab;
   index: string;
   label: string;
   shortTitle: string;
@@ -107,7 +113,7 @@ function writeLocalSettings(settings: UserSettingsPayload): void {
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<ReportTab>('data-pipeline');
+  const [activeTab, setActiveTab] = useState<ReportTab>('express');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [universe, setUniverse] = useState<MarketUniverseResponse | null>(null);
@@ -249,6 +255,13 @@ export default function App() {
           throw new Error(data.error || '分群診斷運算失敗');
         }
         setDiagnostics(data as ClusteringDiagnostics);
+        setCrossJob((prev) =>
+          prev?.result && !areClusteringConfigsEqual(prev.result.clusteringConfig, cfg)
+            ? { ...prev, result: null }
+            : prev
+        );
+        setActiveClusterId(0);
+        setExplorerClusterFilter('all');
       } catch (err) {
         setDiagnoseError(err instanceof Error ? err.message : '分群診斷發生錯誤');
       } finally {
@@ -469,27 +482,28 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [crossJob?.running]);
 
-  const handleApplyClusteringAndGoToRL = async (cfg: ClusteringConfig) => {
+  const handleQuickExpressRun = async (
+    cfg: ClusteringConfig,
+    rlOpts: { rlArchitecture: RLArchitectureId; passes: number; txCostBps: number }
+  ) => {
     const nowIso = new Date().toISOString();
     const prevLocal = readLocalSettings();
-    const nextHyper =
-      prevLocal?.rlHyperparams ??
-      (experiment?.config
-        ? {
-            rlArchitecture: experiment.config.rlArchitecture,
-            trainPct: experiment.config.trainPct,
-            testPct: experiment.config.testPct,
-            minTradingDays: experiment.config.minTradingDays,
-            learningRate: experiment.config.learningRate,
-            gamma: experiment.config.gamma,
-            passes: experiment.config.passes,
-            txCostBps: experiment.config.txCostBps,
-          }
-        : undefined);
+    const mergedHyper: UserSettingsPayload['rlHyperparams'] = {
+      rlArchitecture: rlOpts.rlArchitecture,
+      trainPct: prevLocal?.rlHyperparams?.trainPct ?? experiment?.config.trainPct ?? 60,
+      testPct: prevLocal?.rlHyperparams?.testPct ?? experiment?.config.testPct ?? 25,
+      minTradingDays:
+        prevLocal?.rlHyperparams?.minTradingDays ?? experiment?.config.minTradingDays ?? 750,
+      learningRate:
+        prevLocal?.rlHyperparams?.learningRate ?? experiment?.config.learningRate ?? 0.008,
+      gamma: prevLocal?.rlHyperparams?.gamma ?? experiment?.config.gamma ?? 0.92,
+      passes: rlOpts.passes,
+      txCostBps: rlOpts.txCostBps,
+    };
 
     writeLocalSettings({
       clusteringConfig: cfg,
-      rlHyperparams: nextHyper,
+      rlHyperparams: mergedHyper,
       updatedAt: nowIso,
       source: 'user',
     });
@@ -499,24 +513,13 @@ export default function App() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         clusteringConfig: cfg,
-        rlHyperparams: nextHyper,
+        rlHyperparams: mergedHyper,
         updatedAt: nowIso,
       }),
     }).catch(() => undefined);
 
     await handleRunDiagnose(cfg);
-
-    setCrossJob((prev) =>
-      prev?.result && !areClusteringConfigsEqual(prev.result.clusteringConfig, cfg)
-        ? { ...prev, result: null }
-        : prev
-    );
-    setActiveClusterId(0);
-    setExplorerClusterFilter('all');
-    setActiveTab('rl-lab');
-
-    // Confirmed Decision 1: immediately force RL retraining and overwrite persisted experiment records
-    void handleRunTraining(buildMergedTrainConfig(cfg, nextHyper, experiment));
+    await handleRunTraining(buildMergedTrainConfig(cfg, mergedHyper, experiment));
   };
 
   const handleRetrainWithLatestData = async () => {
@@ -755,7 +758,10 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
-  const activeNav = NAV_ITEMS.find((item) => item.id === activeTab) ?? NAV_ITEMS[0];
+  const activeNav =
+    activeTab === 'express'
+      ? { shortTitle: '快速實驗版' }
+      : (NAV_ITEMS.find((item) => item.id === activeTab) ?? NAV_ITEMS[0]);
 
   return (
     <div className="min-h-screen bg-[#090D16] text-slate-100 flex">
@@ -768,6 +774,21 @@ export default function App() {
         </div>
 
         <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+          <button
+            type="button"
+            onClick={() => setActiveTab('express')}
+            className={`w-full flex items-center gap-3 px-3 py-2 text-xs font-medium rounded-md transition-colors text-left whitespace-nowrap cursor-pointer ${
+              activeTab === 'express'
+                ? 'bg-sky-500/15 text-sky-300 border border-sky-500/50'
+                : 'text-slate-200 hover:text-white hover:bg-[#111827] border border-transparent'
+            }`}
+          >
+            <Zap className="w-4 h-4 shrink-0 text-sky-400" />
+            <span>00. 快速實驗版（單頁整合）</span>
+          </button>
+
+          <div className="my-2 border-t border-slate-800/80" />
+
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
@@ -823,6 +844,24 @@ export default function App() {
               </button>
             </div>
             <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('express');
+                  setMobileMenuOpen(false);
+                }}
+                className={`w-full flex items-center gap-3 px-3 py-2 text-xs font-medium rounded-md text-left cursor-pointer ${
+                  activeTab === 'express'
+                    ? 'bg-sky-500/15 text-sky-300'
+                    : 'text-slate-200 hover:text-white'
+                }`}
+              >
+                <Zap className="w-4 h-4 shrink-0 text-sky-400" />
+                <span>00. 快速實驗版（單頁整合）</span>
+              </button>
+
+              <div className="my-2 border-t border-slate-800/80" />
+
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeTab === item.id;
@@ -917,10 +956,11 @@ export default function App() {
 
         {/* Main Analytical Viewport */}
         <main className="flex-1 px-4 lg:px-8 py-6 max-w-[1440px] w-full mx-auto space-y-6">
-          <WorkflowStepper
+          <WorkflowStepper<PipelineTab>
             items={NAV_ITEMS}
-            activeId={activeTab}
-            onSelect={setActiveTab}
+            activeId={activeTab === 'express' ? 'data-pipeline' : activeTab}
+            onSelect={(id) => setActiveTab(id)}
+            isExpressMode={activeTab === 'express'}
             clusteringConfig={clusteringConfig}
             experiment={experiment}
             syncStatus={syncStatus}
@@ -949,6 +989,30 @@ export default function App() {
           )}
 
           <>
+            {activeTab === 'express' && (
+              <ExpressWorkspace
+                universe={universe}
+                experiment={experiment}
+                syncStatus={syncStatus}
+                clusteringConfig={clusteringConfig}
+                crossJob={crossJob}
+                diagnoseBusy={diagnoseBusy}
+                trainingBusy={trainingBusy}
+                errorMessage={diagnoseError || trainingError}
+                selectedClusterId={activeClusterId}
+                onSelectClusterId={setActiveClusterId}
+                onQuickRun={handleQuickExpressRun}
+                onStartCrossMatrix={handleStartCrossMatrix}
+                onNavigateTab={(tab, cid) => {
+                  if (typeof cid === 'number') {
+                    handleSelectClusterAndNavigate(cid, tab);
+                  } else {
+                    setActiveTab(tab);
+                  }
+                }}
+              />
+            )}
+
             {activeTab === 'data-pipeline' && (
               <DataPipelineSection
                 universe={universe}
@@ -967,10 +1031,8 @@ export default function App() {
                 appliedExperimentConfig={experiment?.config.clustering ?? null}
                 diagnostics={diagnostics}
                 diagnoseBusy={diagnoseBusy}
-                trainingBusy={trainingBusy}
                 diagnoseError={diagnoseError}
                 onRunDiagnose={handleRunDiagnose}
-                onApplyAndGoToRL={handleApplyClusteringAndGoToRL}
               />
             )}
 

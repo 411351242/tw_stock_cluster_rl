@@ -17,7 +17,7 @@ interface RLTrainingLabProps {
   trainingBusy: boolean;
   trainingError: string | null;
   onRunTraining: (config: TrainConfig) => Promise<void>;
-  onNavigateToClusteringDiag: () => void;
+  onNavigateToClusteringDiag?: () => void;
 }
 
 const ARCH_OPTIONS: RLArchitectureId[] = [
@@ -35,7 +35,6 @@ export const RLTrainingLab: React.FC<RLTrainingLabProps> = ({
   trainingBusy,
   trainingError,
   onRunTraining,
-  onNavigateToClusteringDiag,
 }) => {
   const [rlArchitecture, setRlArchitecture] = useState<RLArchitectureId>(
     experiment?.config.rlArchitecture ?? 'TD_Q_LEARNING'
@@ -218,13 +217,6 @@ export const RLTrainingLab: React.FC<RLTrainingLabProps> = ({
                   K={clusteringConfig.k} · {CLUSTERING_ALGORITHMS[clusteringConfig.algorithm].label}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={onNavigateToClusteringDiag}
-                className="text-sky-400 hover:text-sky-300 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                修改分群 →
-              </button>
             </div>
 
             {/* Unified RL Architecture Selector (4 Real Architectures) */}

@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
-  ArrowRight,
   BookOpen,
   Check,
   Copy,
@@ -800,20 +799,10 @@ export const NLPCitationsSection: React.FC<NLPCitationsSectionProps> = ({
                           </table>
                         </div>
                       ) : (
-                        <div className="p-3 bg-[#090D16] border border-slate-800 rounded-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="p-3 bg-[#090D16] border border-slate-800 rounded-md">
                           <span className="text-xs text-slate-400">
                             尚未執行「4 架構 × {k} 群組」交叉矩陣（鎖定因子 A 檢驗因子 B × 因子 C）。
                           </span>
-                          {onNavigateToCrossMatrix && (
-                            <button
-                              type="button"
-                              onClick={onNavigateToCrossMatrix}
-                              className="px-3 py-1.5 text-xs font-medium bg-[#161F30] text-sky-400 border border-slate-700 rounded hover:border-sky-500 inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-                            >
-                              前往 07. 跨架構交叉矩陣與 ANOVA
-                              <ArrowRight className="w-3.5 h-3.5" />
-                            </button>
-                          )}
                         </div>
                       )}
                     </div>

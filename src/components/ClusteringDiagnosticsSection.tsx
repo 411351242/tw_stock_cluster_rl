@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { RefreshCw, Search, Sliders, ArrowRight, RotateCcw, AlertCircle } from 'lucide-react';
+import { RefreshCw, Search, Sliders, RotateCcw, AlertCircle } from 'lucide-react';
 import {
   CLUSTERING_ALGORITHMS,
   CLUSTER_FEATURE_META,
@@ -18,10 +18,8 @@ interface ClusteringDiagnosticsSectionProps {
   appliedExperimentConfig?: ClusteringConfig | null;
   diagnostics: ClusteringDiagnostics | null;
   diagnoseBusy: boolean;
-  trainingBusy?: boolean;
   diagnoseError: string | null;
   onRunDiagnose: (cfg: ClusteringConfig) => Promise<void>;
-  onApplyAndGoToRL: (cfg: ClusteringConfig) => void;
 }
 
 const ALGO_LIST: ClusteringAlgorithmId[] = [
@@ -48,10 +46,8 @@ export const ClusteringDiagnosticsSection: React.FC<ClusteringDiagnosticsSection
   appliedExperimentConfig,
   diagnostics,
   diagnoseBusy,
-  trainingBusy = false,
   diagnoseError,
   onRunDiagnose,
-  onApplyAndGoToRL,
 }) => {
   const [draft, setDraft] = useState<ClusteringConfig>(clusteringConfig);
   const [boundaryClusterFilter, setBoundaryClusterFilter] = useState<number | 'all'>('all');
@@ -182,7 +178,7 @@ export const ClusteringDiagnosticsSection: React.FC<ClusteringDiagnosticsSection
           <p className="text-xs text-slate-400 font-mono-tabular">
             訓練區間 {diagnostics?.trainDateRange ?? '--'} · {activeAlgoMeta.label} · K={draft.k} · {draft.distanceMetric} · {draft.standardization} · 動能 {draft.momentumWindowDays}D
             {needsRetrainSync && appliedExperimentConfig
-              ? ` · 注意：目前 RL 訓練紀錄為 K=${appliedExperimentConfig.k}，點選右側套用將儲存並自動重訓`
+              ? ` · 注意：目前 RL 訓練紀錄為 K=${appliedExperimentConfig.k}，請先執行分群運算並透過「下一步」於 04 重訓`
               : ''}
           </p>
         </div>
@@ -195,24 +191,6 @@ export const ClusteringDiagnosticsSection: React.FC<ClusteringDiagnosticsSection
           >
             <RotateCcw className="w-3.5 h-3.5" />
             重設預設參數
-          </button>
-          <button
-            type="button"
-            disabled={diagnoseBusy || trainingBusy}
-            onClick={() => onApplyAndGoToRL(draft)}
-            className="px-3.5 py-2 text-xs font-medium bg-sky-500 text-slate-950 rounded-md hover:bg-sky-400 disabled:opacity-60 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-          >
-            {trainingBusy ? (
-              <>
-                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                正在自動重訓 K={draft.k} 模型...
-              </>
-            ) : (
-              <>
-                套用 K={draft.k} 並自動重訓模型
-                <ArrowRight className="w-3.5 h-3.5" />
-              </>
-            )}
           </button>
         </div>
       </section>

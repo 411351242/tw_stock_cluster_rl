@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowUpRight, ArrowDownRight, ChevronRight, RefreshCw } from 'lucide-react';
+import { ArrowUpRight, ArrowDownRight, RefreshCw } from 'lucide-react';
 import {
   CLUSTERING_ALGORITHMS,
   DataSyncStatus,
@@ -15,7 +15,7 @@ interface OverviewSectionProps {
   syncStatus: DataSyncStatus | null;
   loading: boolean;
   trainingBusy: boolean;
-  onSelectClusterAndNavigate: (
+  onSelectClusterAndNavigate?: (
     clusterId: number,
     targetTab:
       | 'clustering-diag'
@@ -34,7 +34,6 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
   syncStatus,
   loading,
   trainingBusy,
-  onSelectClusterAndNavigate,
 }) => {
   const testC = experiment?.overallClusterRLTest;
   const testG = experiment?.overallGammaTest;
@@ -82,30 +81,6 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
               <span aria-hidden="true">·</span>
               <span>因子 C 架構：{activeArch.shortName} ({activeArch.citationRef})</span>
             </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => onSelectClusterAndNavigate(0, 'clustering-diag')}
-              className="px-3.5 py-2 text-xs font-medium bg-[#161F30] text-slate-200 border border-slate-700 rounded-md hover:border-sky-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              調整因子 A 分群
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectClusterAndNavigate(0, 'attribution')}
-              className="px-3.5 py-2 text-xs font-medium bg-[#161F30] text-slate-200 border border-slate-700 rounded-md hover:border-sky-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              策略歸因與逐日追蹤
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectClusterAndNavigate(0, 'cross-matrix')}
-              className="px-3.5 py-2 text-xs font-medium bg-sky-500 text-slate-950 rounded-md hover:bg-sky-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              因子 C 四架構矩陣
-            </button>
           </div>
         </div>
 
@@ -283,7 +258,6 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
                 <th className="py-3 px-3 text-right whitespace-nowrap">測試報酬 (分群 / 未分群)</th>
                 <th className="py-3 px-3 text-right whitespace-nowrap">保留夏普 (分群 / 未分群)</th>
                 <th className="py-3 px-3 text-center whitespace-nowrap">測試集 H₁ 判決</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">檢視</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70 text-xs">
@@ -363,16 +337,6 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
                         {v.shortLabel} ({v.sharpeDelta >= 0 ? '+' : ''}
                         {v.sharpeDelta.toFixed(2)})
                       </span>
-                    </td>
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => onSelectClusterAndNavigate(c.clusterId, 'backtest')}
-                        className="inline-flex items-center gap-1 text-xs text-sky-400 hover:text-sky-300 transition-colors cursor-pointer"
-                      >
-                        回測對比
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
                     </td>
                   </tr>
                 );

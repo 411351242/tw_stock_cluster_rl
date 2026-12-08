@@ -16,7 +16,7 @@ interface CrossFactorMatrixSectionProps {
   clusteringConfig: ClusteringConfig;
   crossJob: CrossFactorJobStatus | null;
   onStartCrossMatrix: (passesPerArch: number) => Promise<void>;
-  onSelectClusterAndNavigate: (clusterId: number, tab: 'nlp-citations') => void;
+  onSelectClusterAndNavigate?: (clusterId: number, tab: 'nlp-citations') => void;
 }
 
 type MatrixMetric =
@@ -39,7 +39,6 @@ export const CrossFactorMatrixSection: React.FC<CrossFactorMatrixSectionProps> =
   clusteringConfig,
   crossJob,
   onStartCrossMatrix,
-  onSelectClusterAndNavigate,
 }) => {
   const [passesPerArch, setPassesPerArch] = useState<number>(6);
   const [metric, setMetric] = useState<MatrixMetric>('alpha_sharpe');
@@ -439,8 +438,7 @@ export const CrossFactorMatrixSection: React.FC<CrossFactorMatrixSectionProps> =
                       <th className="py-2.5 px-4">群組</th>
                       <th className="py-2.5 px-3">最適 RL 架構</th>
                       <th className="py-2.5 px-3 text-right">最高夏普 (分群 / 未分群)</th>
-                      <th className="py-2.5 px-3 text-right">跨架構極差</th>
-                      <th className="py-2.5 px-4 text-right">專論</th>
+                      <th className="py-2.5 px-4 text-right">跨架構極差</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/70 text-xs font-mono-tabular">
@@ -458,17 +456,8 @@ export const CrossFactorMatrixSection: React.FC<CrossFactorMatrixSectionProps> =
                           <span className="text-slate-500 mx-1">/</span>
                           <span className="text-amber-400">{b.gammaBestSharpe.toFixed(2)}</span>
                         </td>
-                        <td className="py-2.5 px-3 text-right text-slate-300">
+                        <td className="py-2.5 px-4 text-right text-slate-300">
                           {b.sharpeSpreadAcrossArchs.toFixed(2)}
-                        </td>
-                        <td className="py-2.5 px-4 text-right font-sans">
-                          <button
-                            type="button"
-                            onClick={() => onSelectClusterAndNavigate(b.clusterId, 'nlp-citations')}
-                            className="text-sky-400 hover:text-sky-300 cursor-pointer"
-                          >
-                            閱讀歸納 →
-                          </button>
                         </td>
                       </tr>
                     ))}
