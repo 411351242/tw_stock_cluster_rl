@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDownRight,
+  ArrowUpRight,
   BookOpen,
   Check,
   CheckCircle2,
@@ -10,10 +12,12 @@ import {
   Copy,
   Crosshair,
   Download,
+  Grid,
   Layers,
   RefreshCw,
   Search,
   Sliders,
+  Sparkles,
 } from 'lucide-react';
 import {
   ACADEMIC_CITATIONS,
@@ -36,11 +40,13 @@ import {
   StockClusterPoint,
   StockDayTraceRow,
   StockTimeSeriesDetail,
+  StockTrainingProfileResponse,
   StockVerificationRow,
+  evaluateH1Verdict,
 } from '../shared/quantModel';
 import { buildSingleArchAnovaFromStockResults } from '../shared/anovaStats';
 import { AnovaAnalysisPanel } from '../components/AnovaAnalysisPanel';
-import type { ExportedStockTraceBundle } from './types';
+import type { ExportedReportSnapshot, ExportedStockTraceBundle } from './types';
 
 function escapeCsvCell(val: string | number): string {
   const s = String(val ?? '');
@@ -49,6 +55,645 @@ function escapeCsvCell(val: string | number): string {
   }
   return s;
 }
+
+/* ============================================================================
+ * 00. Read-Only Express Research Summary
+ * ========================================================================== */
+export const ReadOnlyExpressSummary: React.FC<{
+  snapshot: ExportedReportSnapshot;
+  selectedClusterId: number;
+  onSelectClusterId: (id: number) => void;
+  onNavigateTab: (
+    tab:
+      | 'clustering-diag'
+      | 'clustering'
+      | 'rl-lab'
+      | 'attribution'
+      | 'backtest'
+      | 'cross-matrix'
+      | 'overview'
+      | 'nlp-citations',
+    clusterId?: number
+  ) => void;
+}> = ({ snapshot, selectedClusterId, onSelectClusterId, onNavigateTab }) => {
+  const { experiment, syncStatus, crossMatrix, nlpSummaries } = snapshot;
+  const cfg = experiment.config.clustering;
+  const kCount = cfg.k;
+  const activeArchMeta = RL_ARCHITECTURES[experiment.config.rlArchitecture];
+  const activeAlgoMeta = CLUSTERING_ALGORITHMS[cfg.algorithm];
+
+  const h1Test = useMemo(
+    () => evaluateH1Verdict(experiment.overallClusterRLTest, experiment.overallGammaTest),
+    [experiment]
+  );
+  const h1Reserve = useMemo(
+    () => evaluateH1Verdict(experiment.overallClusterRLReserve, experiment.overallGammaReserve),
+    [experiment]
+  );
+
+  const winTestCount = useMemo(
+    () =>
+      experiment.clusters.filter(
+        (c) => c.testMetrics.sharpeRatio > c.gammaOnClusterTest.sharpeRatio
+      ).length,
+    [experiment]
+  );
+  const winReserveCount = useMemo(
+    () =>
+      experiment.clusters.filter(
+        (c) => c.reserveMetrics.sharpeRatio > c.gammaOnClusterReserve.sharpeRatio
+      ).length,
+    [experiment]
+  );
+
+  const selectedCluster = useMemo(
+    () =>
+      experiment.clusters.find((c) => c.clusterId === selectedClusterId) ??
+      experiment.clusters[0] ??
+      null,
+    [experiment, selectedClusterId]
+  );
+
+  const equitySvg = useMemo(() => {
+    if (!selectedCluster || !selectedCluster.testEquityCurve.length) return null;
+    const cTest = selectedCluster.testEquityCurve;
+    const gTest = selectedCluster.gammaTestEquityCurve;
+    const cRes = selectedCluster.reserveEquityCurve;
+    const gRes = selectedCluster.gammaReserveEquityCurve;
+    const cAll = [...cTest, ...cRes];
+    const gAll = [...gTest, ...gRes];
+    const n = Math.max(cAll.length, gAll.length);
+    if (n < 2) return null;
+
+    const minV = Math.min(...cAll, ...gAll) * 0.98;
+    const maxV = Math.max(...cAll, ...gAll) * 1.02;
+    const span = Math.max(1e-3, maxV - minV);
+    const W = 520;
+    const H = 175;
+    const pad = { l: 42, r: 12, t: 14, b: 22 };
+
+    const xAt = (i: number) => pad.l + (i / Math.max(1, n - 1)) * (W - pad.l - pad.r);
+    const yAt = (v: number) => H - pad.b - ((v - minV) / span) * (H - pad.t - pad.b);
+    const buildPath = (arr: number[]) =>
+      arr
+        .map((v, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(v).toFixed(1)}`)
+        .join(' ');
+
+    return {
+      W,
+      H,
+      pad,
+      cPath: buildPath(cAll),
+      gPath: buildPath(gAll),
+      splitX: xAt(Math.max(0, cTest.length - 1)),
+      baseY: yAt(1),
+      cEndPct: ((cAll[cAll.length - 1] ?? 1) - 1) * 100,
+      gEndPct: ((gAll[gAll.length - 1] ?? 1) - 1) * 100,
+    };
+  }, [selectedCluster]);
+
+  const activeNlp = selectedCluster ? nlpSummaries[String(selectedCluster.clusterId)] : undefined;
+
+  return (
+    <div className="space-y-6">
+      {/* 1. Snapshot Locked Configuration Banner */}
+      <section className="border border-slate-800/90 bg-[#111827] rounded-lg p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-800/80">
+          <div className="space-y-1">
+            <p className="text-xs font-medium text-sky-400">
+              00. 實證快照總覽 · 單頁整合分群規格、RL 訓練驗證、H₁ 判決與交叉因子檢定（唯讀公開展示版）
+            </p>
+            <h1 className="text-lg sm:text-xl font-semibold text-slate-50">
+              TW-ClusterRL 實證研究快照總覽（K={kCount} · {activeAlgoMeta.label} × {activeArchMeta.shortName}）
+            </h1>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400 font-mono-tabular">
+              <span>資料基準日：{snapshot.tradeDate}</span>
+              <span aria-hidden="true">·</span>
+              <span>距離尺度：{cfg.distanceMetric} · 標準化：{cfg.standardization} · 動能：{cfg.momentumWindowDays}D</span>
+              <span aria-hidden="true">·</span>
+              <span>快取母體 {syncStatus.cachedCount.toLocaleString()} / {syncStatus.totalUniverse.toLocaleString()} 檔</span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => onNavigateTab('rl-lab')}
+              className="px-3.5 py-2 text-xs font-medium bg-sky-500 text-slate-950 rounded-md hover:bg-sky-400 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              檢視 04. 個股訓練剖析
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('clustering')}
+              className="px-3.5 py-2 text-xs font-medium bg-[#161F30] text-slate-200 border border-slate-700 rounded-md hover:border-sky-500 whitespace-nowrap cursor-pointer"
+            >
+              檢視 03. 全市場分群光譜
+            </button>
+          </div>
+        </div>
+
+        {/* Locked Factor Summary Grid */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          <div className="bg-[#0D131F] border border-slate-800 rounded-md p-3.5 space-y-1">
+            <div className="text-slate-400 text-[11px]">因子 A：股價行為分群方法</div>
+            <div className="font-semibold text-slate-100">
+              K = {kCount} 群組 · {activeAlgoMeta.label}
+            </div>
+            <div className="text-[11px] text-slate-400 font-mono-tabular">
+              {cfg.distanceMetric} · {cfg.standardization} · {cfg.momentumWindowDays}D 動能
+            </div>
+          </div>
+          <div className="bg-[#0D131F] border border-slate-800 rounded-md p-3.5 space-y-1">
+            <div className="text-slate-400 text-[11px]">因子 B：對照組設計 (H₁)</div>
+            <div className="font-semibold text-slate-100">
+              群組 1～{kCount} 模型 vs. 未分群之對照模型
+            </div>
+            <div className="text-[11px] text-slate-400 font-mono-tabular">
+              零資料洩漏切分 {experiment.config.trainPct}% / {experiment.config.testPct}% / {experiment.config.reservePct}%
+            </div>
+          </div>
+          <div className="bg-[#0D131F] border border-slate-800 rounded-md p-3.5 space-y-1">
+            <div className="text-slate-400 text-[11px]">因子 C：統一控制強化學習架構</div>
+            <div className="font-semibold text-slate-100">{activeArchMeta.fullName}</div>
+            <div className="text-[11px] text-slate-400 font-mono-tabular">
+              {experiment.config.passes} Passes · α={experiment.config.learningRate} · γ={experiment.config.gamma} · {experiment.config.txCostBps} bps
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 2. H1 Hypothesis Verdict + Core 4 KPI Strip */}
+      <section className="border border-slate-800/90 bg-[#111827] rounded-lg p-5 space-y-5">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pb-5 border-b border-slate-800/80">
+          <div className="bg-[#0D131F] border border-slate-800 rounded-md px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="text-[11px] text-slate-400">
+                測試集實證判決 (TEST · {experiment.splitBoundaries.testDays} 日)
+              </div>
+              <div
+                className={`text-sm font-semibold ${
+                  h1Test.status === 'supported'
+                    ? 'text-emerald-400'
+                    : h1Test.status === 'rejected'
+                      ? 'text-rose-400'
+                      : 'text-amber-400'
+                }`}
+              >
+                {h1Test.label}
+              </div>
+            </div>
+            <div className="text-right font-mono-tabular text-xs space-y-0.5">
+              <div className="text-slate-200">
+                夏普勝出 <span className="text-sky-400 font-semibold">{winTestCount}/{kCount} 群</span>
+              </div>
+              <div className="text-slate-400 text-[11px]">
+                ΔSharpe {h1Test.sharpeDelta >= 0 ? '+' : ''}{h1Test.sharpeDelta.toFixed(2)} · ΔReturn{' '}
+                {h1Test.returnDelta >= 0 ? '+' : ''}{h1Test.returnDelta.toFixed(1)}%
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-[#0D131F] border border-slate-800 rounded-md px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="text-[11px] text-slate-400">
+                近期保留集實證判決 (RESERVE · {experiment.splitBoundaries.reserveDays} 日)
+              </div>
+              <div
+                className={`text-sm font-semibold ${
+                  h1Reserve.status === 'supported'
+                    ? 'text-emerald-400'
+                    : h1Reserve.status === 'rejected'
+                      ? 'text-rose-400'
+                      : 'text-amber-400'
+                }`}
+              >
+                {h1Reserve.label}
+              </div>
+            </div>
+            <div className="text-right font-mono-tabular text-xs space-y-0.5">
+              <div className="text-slate-200">
+                夏普勝出 <span className="text-violet-400 font-semibold">{winReserveCount}/{kCount} 群</span>
+              </div>
+              <div className="text-slate-400 text-[11px]">
+                ΔSharpe {h1Reserve.sharpeDelta >= 0 ? '+' : ''}{h1Reserve.sharpeDelta.toFixed(2)} · ΔReturn{' '}
+                {h1Reserve.returnDelta >= 0 ? '+' : ''}{h1Reserve.returnDelta.toFixed(1)}%
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-6">
+          <div className="space-y-1">
+            <p className="text-xs text-slate-400">五年期合格實盤樣本</p>
+            <div className="flex items-baseline gap-2">
+              <span className="text-2xl font-semibold text-slate-50 font-mono-tabular">
+                {experiment.eligibleStockCount.toLocaleString()}
+              </span>
+              <span className="text-xs text-slate-400 font-mono-tabular">
+                檔（排除 {experiment.excludedStockCount} 檔）
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-400 font-mono-tabular">
+              訓練 {experiment.splitBoundaries.trainDays} 日 · 測試 {experiment.splitBoundaries.testDays} 日 · 保留 {experiment.splitBoundaries.reserveDays} 日
+            </p>
+          </div>
+
+          <div className="space-y-1 sm:border-l sm:border-slate-800/80 sm:pl-6">
+            <p className="text-xs text-slate-400">測試集夏普比率（分群 vs. 未分群對照）</p>
+            <div className="flex items-baseline gap-2.5">
+              <span className="text-2xl font-semibold text-sky-400 font-mono-tabular">
+                {experiment.overallClusterRLTest.sharpeRatio.toFixed(2)}
+              </span>
+              <span
+                className={`text-xs font-mono-tabular inline-flex items-center ${
+                  h1Test.sharpeDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                }`}
+              >
+                {h1Test.sharpeDelta >= 0 ? (
+                  <ArrowUpRight className="w-3.5 h-3.5 mr-0.5" />
+                ) : (
+                  <ArrowDownRight className="w-3.5 h-3.5 mr-0.5" />
+                )}
+                {h1Test.sharpeDelta >= 0 ? '+' : ''}
+                {h1Test.sharpeDelta.toFixed(2)}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-400 font-mono-tabular">
+              未分群之對照模型：{experiment.overallGammaTest.sharpeRatio.toFixed(2)}
+            </p>
+          </div>
+
+          <div className="space-y-1 xl:border-l xl:border-slate-800/80 xl:pl-6">
+            <p className="text-xs text-slate-400">近期保留集累計報酬</p>
+            <div className="flex items-baseline gap-2.5">
+              <span className="text-2xl font-semibold text-slate-50 font-mono-tabular">
+                {experiment.overallClusterRLReserve.cumulativeReturnPct >= 0 ? '+' : ''}
+                {experiment.overallClusterRLReserve.cumulativeReturnPct.toFixed(1)}%
+              </span>
+              <span
+                className={`text-xs font-mono-tabular ${
+                  h1Reserve.returnDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                }`}
+              >
+                Δ {h1Reserve.returnDelta >= 0 ? '+' : ''}
+                {h1Reserve.returnDelta.toFixed(1)}%
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-400 font-mono-tabular">
+              未分群對照：{experiment.overallGammaReserve.cumulativeReturnPct.toFixed(1)}%
+            </p>
+          </div>
+
+          <div className="space-y-1 sm:border-l sm:border-slate-800/80 sm:pl-6">
+            <p className="text-xs text-slate-400">訓練集平均輪廓係數 (Silhouette)</p>
+            <div className="flex items-baseline gap-2">
+              <span className="text-2xl font-semibold text-emerald-400 font-mono-tabular">
+                {experiment.clusteringDiagnostics.avgSilhouette.toFixed(3)}
+              </span>
+              <span className="text-xs text-slate-400 font-mono-tabular">
+                DB {experiment.clusteringDiagnostics.daviesBouldin.toFixed(2)}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-400 font-mono-tabular">
+              {activeAlgoMeta.label} · 耗時 {(experiment.durationMs / 1000).toFixed(1)}s
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* 3. Cluster 1..K Matrix Table (Left) + Selected Cluster Curve & Summary (Right) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+        <section className="xl:col-span-7 border border-slate-800/90 bg-[#111827] rounded-lg overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-100">
+                群組 1～{kCount} 模型 vs. 未分群之對照模型 實證對照表
+              </h2>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                點選任一群組列可於右側檢視樣本外淨值曲線、代表個股與歸納摘要
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('clustering')}
+              className="px-3 py-1.5 text-xs bg-[#161F30] text-slate-200 border border-slate-700 rounded hover:border-sky-500 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <Layers className="w-3.5 h-3.5 text-sky-400" />
+              檢視分群光譜
+            </button>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-[#0D131F] text-slate-400 border-b border-slate-800/80">
+                <tr>
+                  <th className="py-2.5 px-4 font-medium">群組模型</th>
+                  <th className="py-2.5 px-3 font-medium text-right">個股數</th>
+                  <th className="py-2.5 px-3 font-medium text-right">測試夏普 (分群/對照)</th>
+                  <th className="py-2.5 px-3 font-medium text-right">ΔSharpe</th>
+                  <th className="py-2.5 px-3 font-medium text-right">保留報酬 (分群/對照)</th>
+                  <th className="py-2.5 px-4 font-medium text-right">H₁ 測試</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {experiment.clusters.map((c) => {
+                  const verdict = evaluateH1Verdict(c.testMetrics, c.gammaOnClusterTest);
+                  const isSel = selectedCluster?.clusterId === c.clusterId;
+                  return (
+                    <tr
+                      key={c.clusterId}
+                      onClick={() => onSelectClusterId(c.clusterId)}
+                      className={`cursor-pointer transition-colors ${
+                        isSel ? 'bg-sky-500/10' : 'hover:bg-[#161F30]/60'
+                      }`}
+                    >
+                      <td className="py-2.5 px-4">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className="w-2.5 h-2.5 rounded-sm shrink-0"
+                            style={{ backgroundColor: c.color }}
+                          />
+                          <div>
+                            <div className="font-medium text-slate-100 whitespace-nowrap">
+                              {c.modelName}
+                            </div>
+                            <div className="text-[11px] text-slate-400 truncate max-w-[170px]">
+                              {c.label}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono-tabular text-slate-300">
+                        {c.memberCount}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono-tabular whitespace-nowrap">
+                        <span className="text-sky-300 font-medium">
+                          {c.testMetrics.sharpeRatio.toFixed(2)}
+                        </span>
+                        <span className="text-slate-500"> / </span>
+                        <span className="text-slate-400">
+                          {c.gammaOnClusterTest.sharpeRatio.toFixed(2)}
+                        </span>
+                      </td>
+                      <td
+                        className={`py-2.5 px-3 text-right font-mono-tabular font-medium whitespace-nowrap ${
+                          verdict.sharpeDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                        }`}
+                      >
+                        {verdict.sharpeDelta >= 0 ? '+' : ''}
+                        {verdict.sharpeDelta.toFixed(2)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono-tabular whitespace-nowrap">
+                        <span className="text-slate-200">
+                          {c.reserveMetrics.cumulativeReturnPct >= 0 ? '+' : ''}
+                          {c.reserveMetrics.cumulativeReturnPct.toFixed(1)}%
+                        </span>
+                        <span className="text-slate-500"> / </span>
+                        <span className="text-slate-400">
+                          {c.gammaOnClusterReserve.cumulativeReturnPct >= 0 ? '+' : ''}
+                          {c.gammaOnClusterReserve.cumulativeReturnPct.toFixed(1)}%
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                        <span
+                          className={`text-[11px] font-medium ${
+                            verdict.status === 'supported'
+                              ? 'text-emerald-400'
+                              : verdict.status === 'rejected'
+                                ? 'text-rose-400'
+                                : 'text-amber-400'
+                          }`}
+                        >
+                          {verdict.status === 'supported'
+                            ? '勝出'
+                            : verdict.status === 'rejected'
+                              ? '對照勝'
+                              : '持平'}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* Right: Quick Cluster Inspector */}
+        <section className="xl:col-span-5 border border-slate-800/90 bg-[#111827] rounded-lg p-5 space-y-4">
+          {selectedCluster ? (
+            <>
+              <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-slate-800/80">
+                <div>
+                  <div className="text-xs font-medium text-sky-400">
+                    {selectedCluster.modelName} · {selectedCluster.memberCount} 檔個股
+                  </div>
+                  <h3 className="text-base font-semibold text-slate-50 mt-0.5">
+                    {selectedCluster.label}
+                  </h3>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('attribution', selectedCluster.clusterId)}
+                    className="px-2.5 py-1 text-[11px] bg-[#161F30] text-slate-200 border border-slate-700 rounded hover:border-sky-500 cursor-pointer whitespace-nowrap"
+                  >
+                    決策歸因
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('backtest', selectedCluster.clusterId)}
+                    className="px-2.5 py-1 text-[11px] bg-[#161F30] text-slate-200 border border-slate-700 rounded hover:border-sky-500 cursor-pointer whitespace-nowrap"
+                  >
+                    完整回測
+                  </button>
+                </div>
+              </div>
+
+              {equitySvg && (
+                <div className="bg-[#0D131F] border border-slate-800 rounded-md p-3 space-y-2">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-slate-300 font-medium">
+                      樣本外淨值曲線（測試集 → 保留集）
+                    </span>
+                    <span className="font-mono-tabular text-slate-400">
+                      分群{' '}
+                      <strong className="text-sky-400">
+                        {equitySvg.cEndPct >= 0 ? '+' : ''}
+                        {equitySvg.cEndPct.toFixed(1)}%
+                      </strong>{' '}
+                      · 對照{' '}
+                      <strong className="text-amber-400">
+                        {equitySvg.gEndPct >= 0 ? '+' : ''}
+                        {equitySvg.gEndPct.toFixed(1)}%
+                      </strong>
+                    </span>
+                  </div>
+                  <svg viewBox={`0 0 ${equitySvg.W} ${equitySvg.H}`} className="w-full h-auto">
+                    <line
+                      x1={equitySvg.pad.l}
+                      y1={equitySvg.baseY}
+                      x2={equitySvg.W - equitySvg.pad.r}
+                      y2={equitySvg.baseY}
+                      stroke="#334155"
+                      strokeDasharray="3 3"
+                    />
+                    <line
+                      x1={equitySvg.splitX}
+                      y1={equitySvg.pad.t}
+                      x2={equitySvg.splitX}
+                      y2={equitySvg.H - equitySvg.pad.b}
+                      stroke="#475569"
+                      strokeDasharray="4 4"
+                    />
+                    <path
+                      d={equitySvg.gPath}
+                      fill="none"
+                      stroke="#F59E0B"
+                      strokeWidth="1.75"
+                      strokeDasharray="4 3"
+                    />
+                    <path
+                      d={equitySvg.cPath}
+                      fill="none"
+                      stroke="#38BDF8"
+                      strokeWidth="2.25"
+                    />
+                    <text
+                      x={equitySvg.pad.l}
+                      y={equitySvg.H - 6}
+                      fill="#94A3B8"
+                      fontSize="10"
+                      className="font-mono-tabular"
+                    >
+                      測試期起點
+                    </text>
+                    <text
+                      x={equitySvg.splitX + 4}
+                      y={equitySvg.H - 6}
+                      fill="#94A3B8"
+                      fontSize="10"
+                      className="font-mono-tabular"
+                    >
+                      保留期
+                    </text>
+                  </svg>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <div className="text-xs font-medium text-slate-300">代表個股</div>
+                <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-400 font-mono-tabular">
+                  {selectedCluster.representativeStocks.slice(0, 6).map((st) => (
+                    <span key={st.code}>
+                      {st.code} {st.name}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-800/80 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-200 inline-flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-sky-400" />
+                    群組快照歸納摘要
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('nlp-citations', selectedCluster.clusterId)}
+                    className="px-3 py-1 text-[11px] bg-[#161F30] text-sky-300 border border-sky-500/50 rounded hover:bg-sky-500/15 cursor-pointer whitespace-nowrap"
+                  >
+                    檢視完整專論與文獻
+                  </button>
+                </div>
+
+                {activeNlp ? (
+                  <div className="bg-[#0D131F] border border-slate-800 rounded-md p-3 space-y-2 text-xs text-slate-300 leading-relaxed">
+                    <p>{activeNlp.executiveSummary}</p>
+                    {activeNlp.regimeDrivers?.length > 0 && (
+                      <div className="text-[11px] text-slate-400">
+                        驅動特徵：{activeNlp.regimeDrivers.join(' · ')}
+                      </div>
+                    )}
+                    {activeNlp.riskNote && (
+                      <div className="text-[11px] text-amber-300/90">
+                        風險提示：{activeNlp.riskNote}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-400">
+                    本群組年化波動 {selectedCluster.centroid.annualVolPct.toFixed(1)}%、動能{' '}
+                    {selectedCluster.centroid.momentum60dPct >= 0 ? '+' : ''}
+                    {selectedCluster.centroid.momentum60dPct.toFixed(1)}%，測試集夏普{' '}
+                    {selectedCluster.testMetrics.sharpeRatio.toFixed(2)} vs. 對照模型{' '}
+                    {selectedCluster.gammaOnClusterTest.sharpeRatio.toFixed(2)}。
+                  </p>
+                )}
+              </div>
+            </>
+          ) : null}
+        </section>
+      </div>
+
+      {/* 4. Compact 4-Architecture Cross-Factor Strip */}
+      <section className="border border-slate-800/90 bg-[#111827] rounded-lg p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-100">
+              跨 RL 架構交叉檢定摘要（因子 C：4 種強化學習演算法）
+            </h2>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              固定目前分群設定 K={kCount}，比較 TD Q-Learning、Double Q、SARSA 與 Actor-Critic PPO 之樣本外分群超額效益 Δ
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigateTab('cross-matrix')}
+            className="px-3 py-1.5 text-xs bg-[#161F30] text-slate-200 border border-slate-700 rounded-md hover:border-slate-500 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            <Grid className="w-3.5 h-3.5 text-slate-400" />
+            完整 ANOVA 矩陣
+          </button>
+        </div>
+
+        {crossMatrix ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {crossMatrix.archSummaries.map((arch) => {
+              const delta = arch.overallClusterTestSharpe - arch.overallGammaTestSharpe;
+              return (
+                <div
+                  key={arch.rlArchitecture}
+                  className="bg-[#0D131F] border border-slate-800 rounded-md p-3 space-y-1"
+                >
+                  <div className="text-xs font-medium text-slate-200">{arch.shortName}</div>
+                  <div className="flex items-baseline justify-between font-mono-tabular">
+                    <span className="text-sm font-semibold text-sky-400">
+                      Sharpe {arch.overallClusterTestSharpe.toFixed(2)}
+                    </span>
+                    <span className={`text-xs ${delta >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      Δ {delta >= 0 ? '+' : ''}
+                      {delta.toFixed(2)}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-400 font-mono-tabular">
+                    對照 {arch.overallGammaTestSharpe.toFixed(2)} · 勝出 {arch.clusterWinCount}/
+                    {crossMatrix.clusteringConfig.k} 群
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="text-xs text-slate-400 font-mono-tabular">
+            本次快照未附帶 4 架構交叉矩陣資料，可於「07. 跨架構交叉矩陣與 ANOVA」檢視單架構雙因子檢定。
+          </div>
+        )}
+      </section>
+    </div>
+  );
+};
 
 /* ============================================================================
  * 02. Read-Only Clustering Diagnostics
@@ -1240,18 +1885,47 @@ export const ReadOnlySpectrumExplorer: React.FC<{
 };
 
 /* ============================================================================
- * 04. Read-Only RL Convergence & Constituents
+ * 04. Read-Only RL Convergence, Constituents & Per-Enterprise Training Inspector
  * ========================================================================== */
 export const ReadOnlyRLConvergence: React.FC<{
   experiment: RealExperimentResult;
   selectedClusterId: number;
   onSelectClusterId: (id: number) => void;
-}> = ({ experiment, selectedClusterId, onSelectClusterId }) => {
+  availableTrainingCodes?: string[];
+}> = ({ experiment, selectedClusterId, onSelectClusterId, availableTrainingCodes = [] }) => {
   const [showExcludedList, setShowExcludedList] = useState(false);
+  const [stockSearch, setStockSearch] = useState('');
+  const [stockClusterFilter, setStockClusterFilter] = useState<number | 'all'>('all');
+  const [stockSortBy, setStockSortBy] = useState<
+    'reward_delta' | 'final_reward' | 'test_outperf' | 'code'
+  >('reward_delta');
+  const availableTrainingSet = useMemo(
+    () => new Set(availableTrainingCodes),
+    [availableTrainingCodes]
+  );
+  const [selectedStockCode, setSelectedStockCode] = useState<string>(
+    availableTrainingCodes.includes('2330')
+      ? '2330'
+      : (availableTrainingCodes[0] ?? experiment.stockResults[0]?.code ?? '2330')
+  );
+  const [stockProfile, setStockProfile] = useState<StockTrainingProfileResponse | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [weightActionTab, setWeightActionTab] = useState<0 | 1 | 2>(2);
+  const profileCacheRef = useRef<Map<string, StockTrainingProfileResponse>>(new Map());
+
   const cfg = experiment.config;
   const archMeta = RL_ARCHITECTURES[cfg.rlArchitecture];
   const activeCluster =
     experiment.clusters.find((c) => c.clusterId === selectedClusterId) ?? experiment.clusters[0];
+
+  const clusterColorMap = useMemo(() => {
+    const m = new Map<number, string>();
+    for (const c of experiment.clusters) {
+      m.set(c.clusterId, c.color);
+    }
+    return m;
+  }, [experiment.clusters]);
 
   const convergenceSvg = useMemo(() => {
     const traces = experiment.passTraces ?? [];
@@ -1268,9 +1942,16 @@ export const ReadOnlyRLConvergence: React.FC<{
     const xAt = (idx: number) =>
       pad.l + (idx / Math.max(1, traces.length - 1)) * (W - pad.l - pad.r);
     const yAt = (v: number) => H - pad.b - ((v - minY) / spanY) * (H - pad.t - pad.b);
-    const cPath = clusterVals.map((v, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(v).toFixed(1)}`).join(' ');
-    const gPath = gammaVals.map((v, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(v).toFixed(1)}`).join(' ');
-    const yTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => ({ val: minY + spanY * t, y: yAt(minY + spanY * t) }));
+    const cPath = clusterVals
+      .map((v, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(v).toFixed(1)}`)
+      .join(' ');
+    const gPath = gammaVals
+      .map((v, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(v).toFixed(1)}`)
+      .join(' ');
+    const yTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => ({
+      val: minY + spanY * t,
+      y: yAt(minY + spanY * t),
+    }));
     return { W, H, pad, cPath, gPath, yTicks, xAt, zeroY: yAt(0), traces };
   }, [experiment.passTraces, selectedClusterId]);
 
@@ -1285,171 +1966,783 @@ export const ReadOnlyRLConvergence: React.FC<{
     const xAt = (idx: number) =>
       pad.l + (idx / Math.max(1, traces.length - 1)) * (W - pad.l - pad.r);
     const yAt = (v: number) => H - pad.b - (v / maxL) * (H - pad.t - pad.b);
-    const cLossPath = traces.map((t, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(t.clusterAvgTdLoss).toFixed(1)}`).join(' ');
-    const gLossPath = traces.map((t, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(t.gammaTdLoss).toFixed(1)}`).join(' ');
+    const cLossPath = traces
+      .map((t, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(t.clusterAvgTdLoss).toFixed(1)}`)
+      .join(' ');
+    const gLossPath = traces
+      .map((t, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(t.gammaTdLoss).toFixed(1)}`)
+      .join(' ');
     return { W, H, pad, cLossPath, gLossPath, maxL };
   }, [experiment.passTraces]);
 
+  const filteredStockRows = useMemo(() => {
+    const all = experiment.stockResults ?? [];
+    const q = stockSearch.trim().toLowerCase();
+    const list = all.filter((r) => {
+      if (stockClusterFilter !== 'all' && r.clusterId !== stockClusterFilter) return false;
+      if (
+        q &&
+        !r.code.toLowerCase().includes(q) &&
+        !r.name.toLowerCase().includes(q) &&
+        !r.sector.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+    return [...list].sort((a, b) => {
+      if (stockSortBy === 'code') return a.code.localeCompare(b.code);
+      if (stockSortBy === 'final_reward') {
+        return (b.trainFinalReward ?? -999) - (a.trainFinalReward ?? -999);
+      }
+      if (stockSortBy === 'test_outperf') {
+        return b.outperformanceTestPct - a.outperformanceTestPct;
+      }
+      return (b.trainRewardDelta ?? -999) - (a.trainRewardDelta ?? -999);
+    });
+  }, [experiment.stockResults, stockSearch, stockClusterFilter, stockSortBy]);
+
+  useEffect(() => {
+    if (!selectedStockCode) return;
+    const cached = profileCacheRef.current.get(selectedStockCode);
+    if (cached) {
+      setStockProfile(cached);
+      setProfileError(null);
+      setProfileLoading(false);
+      return;
+    }
+    if (!availableTrainingSet.has(selectedStockCode)) {
+      setStockProfile(null);
+      setProfileError(
+        availableTrainingCodes.length === 0
+          ? '本次靜態快照尚未匯出逐輪個股訓練詳情檔案；請先於列表查看所有企業 Pass 1 / 最終獎勵與報酬指標。'
+          : `代號 ${selectedStockCode} 未包含於本次靜態匯出的個股逐輪訓練明細（已匯出重點代表股 ${availableTrainingCodes.length} 檔），其摘要數據仍可於上方列表查閱。`
+      );
+      setProfileLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setProfileLoading(true);
+    setProfileError(null);
+    fetch(`./data/training/${encodeURIComponent(selectedStockCode)}.json`)
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`無法載入 ${selectedStockCode} 個股訓練明細`);
+        return (await res.json()) as StockTrainingProfileResponse;
+      })
+      .then((d) => {
+        if (!cancelled) {
+          profileCacheRef.current.set(selectedStockCode, d);
+          setStockProfile(d);
+          setProfileLoading(false);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setProfileError(err instanceof Error ? err.message : '載入失敗');
+          setProfileLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedStockCode, availableTrainingSet, availableTrainingCodes.length]);
+
+  const stockRewardSvg = useMemo(() => {
+    const series = stockProfile?.passSeries ?? [];
+    if (series.length === 0) return null;
+    const W = 540;
+    const H = 180;
+    const pad = { l: 46, r: 16, t: 16, b: 24 };
+    const vals = series.flatMap((p) => [p.clusterAvgReward, p.gammaAvgReward]);
+    const minY = Math.min(-0.1, Math.min(...vals) - 0.04);
+    const maxY = Math.max(0.15, Math.max(...vals) + 0.04);
+    const spanY = Math.max(0.05, maxY - minY);
+    const xAt = (i: number) => pad.l + (i / Math.max(1, series.length - 1)) * (W - pad.l - pad.r);
+    const yAt = (v: number) => H - pad.b - ((v - minY) / spanY) * (H - pad.t - pad.b);
+    return {
+      W,
+      H,
+      pad,
+      series,
+      minY,
+      maxY,
+      zeroY: yAt(0),
+      xAt,
+      cPath: series.map((p, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(p.clusterAvgReward).toFixed(1)}`).join(' '),
+      gPath: series.map((p, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(p.gammaAvgReward).toFixed(1)}`).join(' '),
+    };
+  }, [stockProfile]);
+
+  const stockQSvg = useMemo(() => {
+    const series = stockProfile?.passSeries ?? [];
+    if (series.length === 0) return null;
+    const W = 540;
+    const H = 180;
+    const pad = { l: 46, r: 16, t: 16, b: 24 };
+    const vals = series.flatMap((p) => [p.clusterQDef, p.clusterQCash, p.clusterQLong]);
+    const minY = Math.min(-0.08, Math.min(...vals) - 0.03);
+    const maxY = Math.max(0.12, Math.max(...vals) + 0.03);
+    const spanY = Math.max(0.05, maxY - minY);
+    const xAt = (i: number) => pad.l + (i / Math.max(1, series.length - 1)) * (W - pad.l - pad.r);
+    const yAt = (v: number) => H - pad.b - ((v - minY) / spanY) * (H - pad.t - pad.b);
+    return {
+      W,
+      H,
+      pad,
+      series,
+      minY,
+      maxY,
+      zeroY: yAt(0),
+      xAt,
+      defPath: series.map((p, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(p.clusterQDef).toFixed(1)}`).join(' '),
+      cashPath: series.map((p, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(p.clusterQCash).toFixed(1)}`).join(' '),
+      longPath: series.map((p, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(p.clusterQLong).toFixed(1)}`).join(' '),
+    };
+  }, [stockProfile]);
+
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
-      <section className="xl:col-span-4 border border-slate-800/90 bg-[#111827] rounded-lg p-5 space-y-4">
-        <div className="border-b border-slate-800/80 pb-3">
-          <h2 className="text-sm font-semibold text-slate-100">
-            04. 統一強化學習架構與無洩漏切分（唯讀）
-          </h2>
-          <p className="text-[11px] text-slate-400 mt-0.5">
-            群組 1～{cfg.clustering.k} 模型與未分群之對照模型皆鎖定同一架構與超參數
-          </p>
-        </div>
-
-        <div className="p-3.5 bg-[#0D131F] border border-slate-800 rounded-md space-y-1.5">
-          <div className="text-xs font-semibold text-sky-400">{archMeta.fullName}</div>
-          <div className="text-[11px] text-slate-400">{archMeta.updateRuleSummary}</div>
-        </div>
-
-        <div className="space-y-2 bg-[#0D131F] border border-slate-800 rounded-md p-3.5">
-          <div className="flex justify-between text-xs">
-            <span className="text-slate-200 font-medium">時序切分比例</span>
-            <span className="font-mono-tabular text-sky-400">
-              {cfg.trainPct}% / {cfg.testPct}% / {cfg.reservePct}%
-            </span>
-          </div>
-          <div className="w-full h-2.5 rounded overflow-hidden flex border border-slate-800 bg-[#090D16]">
-            <div className="bg-sky-500 h-full" style={{ width: `${cfg.trainPct}%` }} />
-            <div className="bg-amber-500 h-full" style={{ width: `${cfg.testPct}%` }} />
-            <div className="bg-violet-500 h-full" style={{ width: `${cfg.reservePct}%` }} />
-          </div>
-        </div>
-
-        <dl className="divide-y divide-slate-800/70 text-xs font-mono-tabular">
-          <div className="py-2 flex justify-between">
-            <dt className="font-sans text-slate-400">排除新股門檻</dt>
-            <dd className="text-slate-200">{cfg.minTradingDays} 交易日</dd>
-          </div>
-          <div className="py-2 flex justify-between">
-            <dt className="font-sans text-slate-400">遍歷輪數 (Passes)</dt>
-            <dd className="text-slate-200">{cfg.passes} 輪</dd>
-          </div>
-          <div className="py-2 flex justify-between">
-            <dt className="font-sans text-slate-400">學習率 α / 折扣 γ</dt>
-            <dd className="text-slate-200">
-              {cfg.learningRate} / {cfg.gamma}
-            </dd>
-          </div>
-          <div className="py-2 flex justify-between">
-            <dt className="font-sans text-slate-400">交易滑價與稅費成本</dt>
-            <dd className="text-slate-200">{cfg.txCostBps} bps</dd>
-          </div>
-        </dl>
-      </section>
-
-      <section className="xl:col-span-8 border border-slate-800/90 bg-[#111827] rounded-lg p-5 flex flex-col justify-between space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800/80">
-          <div>
-            <h3 className="text-sm font-semibold text-slate-100">
-              逐輪收斂曲線（{archMeta.shortName}）：{activeCluster?.modelName} vs. 未分群之對照模型
-            </h3>
-            <p className="text-xs text-slate-400 mt-0.5 font-mono-tabular">
-              訓練期 {experiment.splitBoundaries.trainStart} ~ {experiment.splitBoundaries.trainEnd} · {experiment.eligibleStockCount} 檔合格
+    <div className="space-y-6">
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
+        <section className="xl:col-span-4 border border-slate-800/90 bg-[#111827] rounded-lg p-5 space-y-4">
+          <div className="border-b border-slate-800/80 pb-3">
+            <h2 className="text-sm font-semibold text-slate-100">
+              04. 統一強化學習架構與無洩漏切分（唯讀）
+            </h2>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              群組 1～{cfg.clustering.k} 模型與未分群之對照模型皆鎖定同一架構與超參數
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {experiment.clusters.map((c) => (
-              <button
-                key={c.clusterId}
-                type="button"
-                onClick={() => onSelectClusterId(c.clusterId)}
-                className={`px-2.5 py-1 text-xs font-medium rounded border inline-flex items-center gap-1.5 cursor-pointer ${
-                  selectedClusterId === c.clusterId
-                    ? 'bg-[#161F30] text-slate-50 border-sky-500'
-                    : 'bg-[#090D16] text-slate-400 border-slate-800'
-                }`}
-              >
-                <span className="w-2 h-2 rounded-xs shrink-0" style={{ backgroundColor: c.color }} />
-                {c.modelName}
-              </button>
-            ))}
+
+          <div className="p-3.5 bg-[#0D131F] border border-slate-800 rounded-md space-y-1.5">
+            <div className="text-xs font-semibold text-sky-400">{archMeta.fullName}</div>
+            <div className="text-[11px] text-slate-400">{archMeta.updateRuleSummary}</div>
           </div>
-        </div>
 
-        <div className="bg-[#0D131F] border border-slate-800 rounded-md p-3">
-          {convergenceSvg && (
-            <svg viewBox={`0 0 ${convergenceSvg.W} ${convergenceSvg.H}`} className="w-full h-[225px]">
-              {convergenceSvg.yTicks.map((t, i) => (
-                <g key={i}>
-                  <line x1={convergenceSvg.pad.l} y1={t.y} x2={convergenceSvg.W - convergenceSvg.pad.r} y2={t.y} stroke="rgba(148,163,184,0.1)" />
-                  <text x={convergenceSvg.pad.l - 6} y={t.y + 3} textAnchor="end" fill="#64748B" fontSize="9" fontFamily="JetBrains Mono, monospace">
-                    {t.val.toFixed(3)}
+          <div className="space-y-2 bg-[#0D131F] border border-slate-800 rounded-md p-3.5">
+            <div className="flex justify-between text-xs">
+              <span className="text-slate-200 font-medium">時序切分比例</span>
+              <span className="font-mono-tabular text-sky-400">
+                {cfg.trainPct}% / {cfg.testPct}% / {cfg.reservePct}%
+              </span>
+            </div>
+            <div className="w-full h-2.5 rounded overflow-hidden flex border border-slate-800 bg-[#090D16]">
+              <div className="bg-sky-500 h-full" style={{ width: `${cfg.trainPct}%` }} />
+              <div className="bg-amber-500 h-full" style={{ width: `${cfg.testPct}%` }} />
+              <div className="bg-violet-500 h-full" style={{ width: `${cfg.reservePct}%` }} />
+            </div>
+          </div>
+
+          <dl className="divide-y divide-slate-800/70 text-xs font-mono-tabular">
+            <div className="py-2 flex justify-between">
+              <dt className="font-sans text-slate-400">排除新股門檻</dt>
+              <dd className="text-slate-200">{cfg.minTradingDays} 交易日</dd>
+            </div>
+            <div className="py-2 flex justify-between">
+              <dt className="font-sans text-slate-400">遍歷輪數 (Passes)</dt>
+              <dd className="text-slate-200">{cfg.passes} 輪</dd>
+            </div>
+            <div className="py-2 flex justify-between">
+              <dt className="font-sans text-slate-400">學習率 α / 折扣 γ</dt>
+              <dd className="text-slate-200">
+                {cfg.learningRate} / {cfg.gamma}
+              </dd>
+            </div>
+            <div className="py-2 flex justify-between">
+              <dt className="font-sans text-slate-400">交易滑價與稅費成本</dt>
+              <dd className="text-slate-200">{cfg.txCostBps} bps</dd>
+            </div>
+          </dl>
+        </section>
+
+        <section className="xl:col-span-8 border border-slate-800/90 bg-[#111827] rounded-lg p-5 flex flex-col justify-between space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800/80">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-100">
+                逐輪收斂曲線（{archMeta.shortName}）：{activeCluster?.modelName} vs. 未分群之對照模型
+              </h3>
+              <p className="text-xs text-slate-400 mt-0.5 font-mono-tabular">
+                訓練期 {experiment.splitBoundaries.trainStart} ~ {experiment.splitBoundaries.trainEnd} · {experiment.eligibleStockCount.toLocaleString()} 檔合格
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {experiment.clusters.map((c) => (
+                <button
+                  key={c.clusterId}
+                  type="button"
+                  onClick={() => onSelectClusterId(c.clusterId)}
+                  className={`px-2.5 py-1 text-xs font-medium rounded border inline-flex items-center gap-1.5 cursor-pointer ${
+                    selectedClusterId === c.clusterId
+                      ? 'bg-[#161F30] text-slate-50 border-sky-500'
+                      : 'bg-[#090D16] text-slate-400 border-slate-800'
+                  }`}
+                >
+                  <span className="w-2 h-2 rounded-xs shrink-0" style={{ backgroundColor: c.color }} />
+                  {c.modelName}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="bg-[#0D131F] border border-slate-800 rounded-md p-3">
+            {convergenceSvg && (
+              <svg viewBox={`0 0 ${convergenceSvg.W} ${convergenceSvg.H}`} className="w-full h-[225px]">
+                {convergenceSvg.yTicks.map((t, i) => (
+                  <g key={i}>
+                    <line x1={convergenceSvg.pad.l} y1={t.y} x2={convergenceSvg.W - convergenceSvg.pad.r} y2={t.y} stroke="rgba(148,163,184,0.1)" />
+                    <text x={convergenceSvg.pad.l - 6} y={t.y + 3} textAnchor="end" fill="#64748B" fontSize="9" fontFamily="JetBrains Mono, monospace">
+                      {t.val.toFixed(3)}
+                    </text>
+                  </g>
+                ))}
+                <line x1={convergenceSvg.pad.l} y1={convergenceSvg.zeroY} x2={convergenceSvg.W - convergenceSvg.pad.r} y2={convergenceSvg.zeroY} stroke="rgba(148,163,184,0.28)" strokeDasharray="3 3" />
+                {convergenceSvg.traces.map((tr, i) => (
+                  <text key={tr.pass} x={convergenceSvg.xAt(i)} y={convergenceSvg.H - 8} textAnchor="middle" fill="#64748B" fontSize="9" fontFamily="JetBrains Mono, monospace">
+                    P{tr.pass}
                   </text>
-                </g>
-              ))}
-              <line x1={convergenceSvg.pad.l} y1={convergenceSvg.zeroY} x2={convergenceSvg.W - convergenceSvg.pad.r} y2={convergenceSvg.zeroY} stroke="rgba(148,163,184,0.28)" strokeDasharray="3 3" />
-              {convergenceSvg.traces.map((tr, i) => (
-                <text key={tr.pass} x={convergenceSvg.xAt(i)} y={convergenceSvg.H - 8} textAnchor="middle" fill="#64748B" fontSize="9" fontFamily="JetBrains Mono, monospace">
-                  P{tr.pass}
-                </text>
-              ))}
-              <path d={convergenceSvg.gPath} fill="none" stroke="#F59E0B" strokeWidth="2" strokeDasharray="4 3" />
-              <path d={convergenceSvg.cPath} fill="none" stroke="#38BDF8" strokeWidth="2.5" />
-            </svg>
-          )}
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div className="lg:col-span-6 bg-[#0D131F] border border-slate-800 rounded-md p-3">
-            <div className="text-xs text-slate-300 font-medium mb-1">TD / Advantage 誤差收斂</div>
-            {lossSvg && (
-              <svg viewBox={`0 0 ${lossSvg.W} ${lossSvg.H}`} className="w-full h-[110px]">
-                <path d={lossSvg.gLossPath} fill="none" stroke="#F59E0B" strokeWidth="1.6" strokeDasharray="3 3" />
-                <path d={lossSvg.cLossPath} fill="none" stroke="#A78BFA" strokeWidth="2.1" />
+                ))}
+                <path d={convergenceSvg.gPath} fill="none" stroke="#F59E0B" strokeWidth="2" strokeDasharray="4 3" />
+                <path d={convergenceSvg.cPath} fill="none" stroke="#38BDF8" strokeWidth="2.5" />
               </svg>
             )}
           </div>
-          <div className="lg:col-span-6 bg-[#0D131F] border border-slate-800 rounded-md p-3 flex flex-col justify-between space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-slate-200">
-                {activeCluster?.modelName} 群內個股（{activeCluster?.memberCount ?? 0} 檔）
-              </span>
-              <span className="font-mono-tabular text-[11px] text-slate-400">
-                年化波動 {activeCluster?.centroid.annualVolPct.toFixed(1)}%
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-400 font-mono-tabular leading-relaxed">
-              {activeCluster?.memberCodes.slice(0, 18).join(' · ')}
-              {(activeCluster?.memberCount ?? 0) > 18 ? ` ...等 ${(activeCluster?.memberCount ?? 0) - 18} 檔` : ''}
-            </p>
-            <div className="pt-2 border-t border-slate-800/70 flex items-center justify-between text-[11px]">
-              <span className="text-slate-400">排除新創／日數不足企業：{experiment.excludedStockCount} 檔</span>
-              {experiment.excludedStockCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setShowExcludedList((v) => !v)}
-                  className="text-sky-400 hover:text-sky-300 inline-flex items-center gap-1 cursor-pointer"
-                >
-                  {showExcludedList ? '收合名單' : '檢視排除名單'}
-                  {showExcludedList ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                </button>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <div className="lg:col-span-6 bg-[#0D131F] border border-slate-800 rounded-md p-3">
+              <div className="text-xs text-slate-300 font-medium mb-1">TD / Advantage 誤差收斂</div>
+              {lossSvg && (
+                <svg viewBox={`0 0 ${lossSvg.W} ${lossSvg.H}`} className="w-full h-[110px]">
+                  <path d={lossSvg.gLossPath} fill="none" stroke="#F59E0B" strokeWidth="1.6" strokeDasharray="3 3" />
+                  <path d={lossSvg.cLossPath} fill="none" stroke="#A78BFA" strokeWidth="2.1" />
+                </svg>
               )}
             </div>
+            <div className="lg:col-span-6 bg-[#0D131F] border border-slate-800 rounded-md p-3 flex flex-col justify-between space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-slate-200">
+                  {activeCluster?.modelName} 群內個股（{activeCluster?.memberCount ?? 0} 檔）
+                </span>
+                <span className="font-mono-tabular text-[11px] text-slate-400">
+                  年化波動 {activeCluster?.centroid.annualVolPct.toFixed(1)}%
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-400 font-mono-tabular leading-relaxed">
+                {activeCluster?.memberCodes.slice(0, 18).join(' · ')}
+                {(activeCluster?.memberCount ?? 0) > 18 ? ` ...等 ${(activeCluster?.memberCount ?? 0) - 18} 檔` : ''}
+              </p>
+              <div className="pt-2 border-t border-slate-800/70 flex items-center justify-between text-[11px]">
+                <span className="text-slate-400">排除新創／日數不足企業：{experiment.excludedStockCount} 檔</span>
+                {experiment.excludedStockCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowExcludedList((v) => !v)}
+                    className="text-sky-400 hover:text-sky-300 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    {showExcludedList ? '收合名單' : '檢視排除名單'}
+                    {showExcludedList ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {showExcludedList && experiment.excludedSample.length > 0 && (
+            <div className="bg-[#0D131F] border border-slate-800 rounded-md p-3 text-xs space-y-2">
+              <div className="font-medium text-amber-400">
+                交易歷史不足（&lt; {cfg.minTradingDays} 日）排除清單：
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 font-mono-tabular text-[11px]">
+                {experiment.excludedSample.slice(0, 12).map((ex) => (
+                  <div key={ex.code} className="p-2 bg-[#111827] border border-slate-800 rounded">
+                    <span className="text-slate-100 font-semibold">{ex.code}</span>{' '}
+                    <span className="font-sans text-slate-300">{ex.name}</span>
+                    <div className="text-slate-400 mt-0.5">{ex.barCount} 交易日 · 上市 {ex.listingDate}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Per-Enterprise RL Training Directory + Pre/Post Weights & Q-Value Inspector */}
+      <section className="border border-slate-800/90 bg-[#111827] rounded-lg p-5 space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-800/80">
+          <div className="space-y-1">
+            <h3 className="text-base font-semibold text-slate-50">
+              個別企業強化學習訓練視覺化（全體合格企業搜尋與訓練前後對照）
+            </h3>
+            <p className="text-xs text-slate-400">
+              共 {experiment.stockResults.length.toLocaleString()} 檔合格企業（含 {availableTrainingCodes.length} 檔已匯出逐輪明細）· 點選企業列查看訓練前後策略權重與 Q 值軌跡
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={stockSearch}
+                onChange={(e) => setStockSearch(e.target.value)}
+                placeholder="搜尋代號、名稱或產業..."
+                className="pl-8 pr-3 py-1.5 text-xs bg-[#090D16] text-slate-100 border border-slate-700 rounded-md focus:outline-none focus:border-sky-500 w-52"
+              />
+            </div>
+
+            <select
+              value={stockSortBy}
+              onChange={(e) =>
+                setStockSortBy(
+                  e.target.value as 'reward_delta' | 'final_reward' | 'test_outperf' | 'code'
+                )
+              }
+              aria-label="企業訓練列表排序方式"
+              className="px-2.5 py-1.5 text-xs bg-[#090D16] text-slate-200 border border-slate-700 rounded-md focus:outline-none focus:border-sky-500 cursor-pointer"
+            >
+              <option value="reward_delta">依訓練獎勵改善排序</option>
+              <option value="final_reward">依最終輪獎勵排序</option>
+              <option value="test_outperf">依測試超額報酬排序</option>
+              <option value="code">依證券代號排序</option>
+            </select>
           </div>
         </div>
 
-        {showExcludedList && experiment.excludedSample.length > 0 && (
-          <div className="bg-[#0D131F] border border-slate-800 rounded-md p-3 text-xs space-y-2">
-            <div className="font-medium text-amber-400">
-              交易歷史不足（&lt; {cfg.minTradingDays} 日）排除清單：
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 font-mono-tabular text-[11px]">
-              {experiment.excludedSample.slice(0, 12).map((ex) => (
-                <div key={ex.code} className="p-2 bg-[#111827] border border-slate-800 rounded">
-                  <span className="text-slate-100 font-semibold">{ex.code}</span>{' '}
-                  <span className="font-sans text-slate-300">{ex.name}</span>
-                  <div className="text-slate-400 mt-0.5">{ex.barCount} 交易日 · 上市 {ex.listingDate}</div>
-                </div>
-              ))}
-            </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setStockClusterFilter('all')}
+            className={`px-2.5 py-1 text-xs rounded border whitespace-nowrap cursor-pointer ${
+              stockClusterFilter === 'all'
+                ? 'bg-[#161F30] text-sky-300 border-sky-500 font-medium'
+                : 'bg-[#090D16] text-slate-400 border-slate-800 hover:text-slate-200'
+            }`}
+          >
+            全部企業 ({experiment.stockResults.length})
+          </button>
+          {experiment.clusters.map((c) => (
+            <button
+              key={c.clusterId}
+              type="button"
+              onClick={() => setStockClusterFilter(c.clusterId)}
+              className={`px-2.5 py-1 text-xs rounded border inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                stockClusterFilter === c.clusterId
+                  ? 'bg-[#161F30] text-slate-50 border-sky-500 font-medium'
+                  : 'bg-[#090D16] text-slate-400 border-slate-800 hover:text-slate-200'
+              }`}
+            >
+              <span className="w-2 h-2 rounded-xs shrink-0" style={{ backgroundColor: c.color }} />
+              <span>
+                {c.modelName} ({c.memberCount})
+              </span>
+            </button>
+          ))}
+        </div>
+
+        <div className="border border-slate-800 rounded-md overflow-hidden">
+          <div className="max-h-[300px] overflow-y-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead className="bg-[#0D131F] text-slate-400 sticky top-0 z-10 border-b border-slate-800">
+                <tr>
+                  <th className="py-2.5 px-4 font-medium">企業代號 / 名稱</th>
+                  <th className="py-2.5 px-3 font-medium">產業別</th>
+                  <th className="py-2.5 px-3 font-medium">所屬模型</th>
+                  <th className="py-2.5 px-3 font-medium text-right">Pass 1 獎勵</th>
+                  <th className="py-2.5 px-3 font-medium text-right">最終輪獎勵</th>
+                  <th className="py-2.5 px-3 font-medium text-right">獎勵改善 Δ</th>
+                  <th className="py-2.5 px-3 font-medium text-right">訓練做多佔比</th>
+                  <th className="py-2.5 px-4 font-medium text-right">測試期報酬 (分群/對照)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {filteredStockRows.slice(0, 300).map((row) => {
+                  const isSel = row.code === selectedStockCode;
+                  const cColor = clusterColorMap.get(row.clusterId) ?? '#38BDF8';
+                  const hasTrainStats = typeof row.trainFinalReward === 'number';
+                  const delta = row.trainRewardDelta ?? 0;
+                  const hasDetail = availableTrainingSet.has(row.code);
+                  return (
+                    <tr
+                      key={row.code}
+                      onClick={() => setSelectedStockCode(row.code)}
+                      className={`cursor-pointer transition-colors ${
+                        isSel ? 'bg-sky-500/15' : 'hover:bg-[#161F30]/65'
+                      }`}
+                    >
+                      <td className="py-2 px-4 whitespace-nowrap">
+                        <span className="font-mono-tabular font-semibold text-slate-100">
+                          {row.code}
+                        </span>{' '}
+                        <span className="text-slate-300">{row.name}</span>
+                        {hasDetail && (
+                          <span className="ml-1.5 text-[10px] text-sky-400 font-mono-tabular">
+                            [明細]
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2 px-3 text-slate-400 whitespace-nowrap">{row.sector}</td>
+                      <td className="py-2 px-3 whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1.5 text-slate-300">
+                          <span className="w-2 h-2 rounded-xs shrink-0" style={{ backgroundColor: cColor }} />
+                          {row.modelName}
+                        </span>
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono-tabular text-slate-400">
+                        {hasTrainStats ? (row.trainPass1Reward ?? 0).toFixed(3) : '--'}
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono-tabular text-slate-200">
+                        {hasTrainStats ? (row.trainFinalReward ?? 0).toFixed(3) : '--'}
+                      </td>
+                      <td
+                        className={`py-2 px-3 text-right font-mono-tabular font-medium ${
+                          !hasTrainStats
+                            ? 'text-slate-500'
+                            : delta >= 0
+                              ? 'text-emerald-400'
+                              : 'text-rose-400'
+                        }`}
+                      >
+                        {hasTrainStats ? `${delta >= 0 ? '+' : ''}${delta.toFixed(3)}` : '--'}
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono-tabular text-sky-300">
+                        {typeof row.trainLongPct === 'number'
+                          ? `${row.trainLongPct.toFixed(1)}%`
+                          : '--'}
+                      </td>
+                      <td className="py-2 px-4 text-right font-mono-tabular whitespace-nowrap">
+                        <span
+                          className={
+                            row.testClusterReturnPct >= row.testGammaReturnPct
+                              ? 'text-sky-400 font-medium'
+                              : 'text-slate-300'
+                          }
+                        >
+                          {row.testClusterReturnPct >= 0 ? '+' : ''}
+                          {row.testClusterReturnPct.toFixed(1)}%
+                        </span>
+                        <span className="text-slate-500"> / </span>
+                        <span className="text-amber-400/90">
+                          {row.testGammaReturnPct >= 0 ? '+' : ''}
+                          {row.testGammaReturnPct.toFixed(1)}%
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {filteredStockRows.length === 0 && (
+                  <tr>
+                    <td colSpan={8} className="py-8 text-center text-slate-400">
+                      沒有符合搜尋條件的企業
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
           </div>
-        )}
+        </div>
+
+        {/* Single-Enterprise RL Training Inspector */}
+        <div className="bg-[#0D131F] border border-slate-800 rounded-lg p-5 space-y-5">
+          {profileLoading && !stockProfile ? (
+            <div className="space-y-4">
+              <div className="h-6 w-72 bg-slate-800/70 rounded animate-pulse" />
+              <div className="h-44 bg-slate-800/40 rounded animate-pulse" />
+            </div>
+          ) : profileError ? (
+            <div className="p-4 text-xs text-slate-400 text-center">{profileError}</div>
+          ) : stockProfile ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800/80">
+                <div className="space-y-0.5">
+                  <div className="text-xs text-sky-400 font-medium">
+                    個股訓練深度解析 · {stockProfile.modelName}（{stockProfile.clusterLabel}）
+                  </div>
+                  <h4 className="text-base font-semibold text-slate-50">
+                    {stockProfile.code} {stockProfile.name}
+                    <span className="text-xs font-normal text-slate-400 ml-2.5 font-mono-tabular">
+                      {stockProfile.market} · {stockProfile.sector} · 訓練區間{' '}
+                      {stockProfile.trainDateRange}（{stockProfile.trainSampleDays} 步 ×{' '}
+                      {stockProfile.passes} 輪）
+                    </span>
+                  </h4>
+                </div>
+                <div className="text-xs text-slate-400 font-mono-tabular">
+                  架構：{stockProfile.rlArchName}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                <div className="bg-[#111827] border border-slate-800 rounded-md p-4 space-y-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-slate-100">
+                      訓練前後三動作平均 Q 值 / 分數對照
+                    </span>
+                    <span className="text-[11px] text-slate-400 font-mono-tabular">
+                      Pass 1 → Pass {stockProfile.passes}
+                    </span>
+                  </div>
+                  <div className="space-y-2.5 text-xs">
+                    {(
+                      [
+                        { idx: 2, label: '多頭持倉 (+1)', accent: 'bg-sky-500', textCls: 'text-sky-400' },
+                        { idx: 1, label: '現金觀望 (0)', accent: 'bg-slate-400', textCls: 'text-slate-300' },
+                        { idx: 0, label: '防禦減碼 (-1)', accent: 'bg-rose-400', textCls: 'text-rose-400' },
+                      ] as const
+                    ).map((act) => {
+                      const qBefore = stockProfile.preVsPost.pass1.clusterQ[act.idx];
+                      const qAfter = stockProfile.preVsPost.finalPass.clusterQ[act.idx];
+                      const gAfter = stockProfile.preVsPost.finalPass.gammaQ[act.idx];
+                      const qDelta = qAfter - qBefore;
+                      return (
+                        <div key={act.idx} className="p-2.5 bg-[#090D16] border border-slate-800/80 rounded space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <span className={`font-medium ${act.textCls}`}>{act.label}</span>
+                            <div className="font-mono-tabular text-[11px] flex items-center gap-2">
+                              <span className="text-slate-400">
+                                初始 {qBefore.toFixed(3)} → 收斂{' '}
+                                <strong className="text-slate-100">{qAfter.toFixed(3)}</strong>
+                              </span>
+                              <span className={qDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                                ({qDelta >= 0 ? '+' : ''}{qDelta.toFixed(3)})
+                              </span>
+                              <span className="text-slate-500">·</span>
+                              <span className="text-amber-400">對照 {gAfter.toFixed(3)}</span>
+                            </div>
+                          </div>
+                          <div className="h-1.5 bg-slate-800 rounded-full overflow-hidden flex">
+                            <div
+                              className={`${act.accent} h-full`}
+                              style={{ width: `${Math.min(100, Math.max(4, Math.abs(qAfter) * 140))}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="bg-[#111827] border border-slate-800 rounded-md p-4 space-y-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-slate-100">訓練期動作佔比演變與獎勵提升</span>
+                    <span className="text-[11px] text-slate-400 font-mono-tabular">
+                      分群步獎勵 {stockProfile.preVsPost.pass1.clusterReward.toFixed(3)} →{' '}
+                      <strong className="text-sky-400">
+                        {stockProfile.preVsPost.finalPass.clusterReward.toFixed(3)}
+                      </strong>
+                    </span>
+                  </div>
+
+                  <div className="space-y-3 pt-1 text-xs">
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px] text-slate-400 font-mono-tabular">
+                        <span>Pass 1（探索初期 ε=0.32）</span>
+                        <span>
+                          防禦 {stockProfile.preVsPost.pass1.clusterActionPct[0].toFixed(1)}% · 觀望{' '}
+                          {stockProfile.preVsPost.pass1.clusterActionPct[1].toFixed(1)}% · 做多{' '}
+                          {stockProfile.preVsPost.pass1.clusterActionPct[2].toFixed(1)}%
+                        </span>
+                      </div>
+                      <div className="h-3 rounded overflow-hidden flex border border-slate-800">
+                        <div className="bg-rose-500/80" style={{ width: `${stockProfile.preVsPost.pass1.clusterActionPct[0]}%` }} />
+                        <div className="bg-slate-600" style={{ width: `${stockProfile.preVsPost.pass1.clusterActionPct[1]}%` }} />
+                        <div className="bg-sky-500" style={{ width: `${stockProfile.preVsPost.pass1.clusterActionPct[2]}%` }} />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px] text-slate-300 font-mono-tabular">
+                        <span>Pass {stockProfile.passes}（收斂期 ε=0.03）</span>
+                        <span>
+                          防禦 {stockProfile.preVsPost.finalPass.clusterActionPct[0].toFixed(1)}% · 觀望{' '}
+                          {stockProfile.preVsPost.finalPass.clusterActionPct[1].toFixed(1)}% · 做多{' '}
+                          {stockProfile.preVsPost.finalPass.clusterActionPct[2].toFixed(1)}%
+                        </span>
+                      </div>
+                      <div className="h-3 rounded overflow-hidden flex border border-slate-800">
+                        <div className="bg-rose-500" style={{ width: `${stockProfile.preVsPost.finalPass.clusterActionPct[0]}%` }} />
+                        <div className="bg-slate-500" style={{ width: `${stockProfile.preVsPost.finalPass.clusterActionPct[1]}%` }} />
+                        <div className="bg-sky-400" style={{ width: `${stockProfile.preVsPost.finalPass.clusterActionPct[2]}%` }} />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-800/70 font-mono-tabular text-[11px]">
+                      <div className="p-2 bg-[#090D16] border border-slate-800 rounded">
+                        <div className="text-slate-400">分群模型訓練報酬變化</div>
+                        <div
+                          className={`text-sm font-semibold mt-0.5 ${
+                            stockProfile.preVsPost.finalPass.clusterReward -
+                              stockProfile.preVsPost.pass1.clusterReward >=
+                            0
+                              ? 'text-emerald-400'
+                              : 'text-rose-400'
+                          }`}
+                        >
+                          {stockProfile.preVsPost.finalPass.clusterReward -
+                            stockProfile.preVsPost.pass1.clusterReward >=
+                          0
+                            ? '+'
+                            : ''}
+                          {(
+                            stockProfile.preVsPost.finalPass.clusterReward -
+                            stockProfile.preVsPost.pass1.clusterReward
+                          ).toFixed(4)}
+                        </div>
+                      </div>
+                      <div className="p-2 bg-[#090D16] border border-slate-800 rounded">
+                        <div className="text-slate-400">未分群之對照模型最終步獎勵</div>
+                        <div className="text-sm font-semibold text-amber-400 mt-0.5">
+                          {stockProfile.preVsPost.finalPass.gammaReward.toFixed(4)}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-[#111827] border border-slate-800 rounded-md p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h5 className="text-xs font-semibold text-slate-100">
+                      個股訓練前後 8 維狀態特徵策略權重對照與企業狀態實質曝險 (φ × w)
+                    </h5>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      顯示訓練前零初始化（0.000）至收斂後權重，並乘上 {stockProfile.code} 訓練期平均狀態 φ 計算實質貢獻
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {(
+                      [
+                        { idx: 2, label: '做多權重 (+1)' },
+                        { idx: 1, label: '觀望權重 (0)' },
+                        { idx: 0, label: '防禦權重 (-1)' },
+                      ] as const
+                    ).map((t) => (
+                      <button
+                        key={t.idx}
+                        type="button"
+                        onClick={() => setWeightActionTab(t.idx)}
+                        className={`px-2.5 py-1 text-[11px] rounded border cursor-pointer whitespace-nowrap ${
+                          weightActionTab === t.idx
+                            ? 'bg-sky-500 text-slate-950 border-sky-500 font-semibold'
+                            : 'bg-[#090D16] text-slate-400 border-slate-800 hover:text-slate-200'
+                        }`}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-800 text-[11px] text-slate-400 bg-[#090D16]">
+                        <th className="py-2 px-3 font-medium">狀態特徵維度</th>
+                        <th className="py-2 px-3 font-medium text-right">個股均值 φ</th>
+                        <th className="py-2 px-3 font-medium text-right">訓練前權重</th>
+                        <th className="py-2 px-3 font-medium text-right">訓練後權重 (分群)</th>
+                        <th className="py-2 px-3 font-medium text-right">對照模型權重</th>
+                        <th className="py-2 px-3 font-medium text-right">個股實質貢獻 (φ×w)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60 font-mono-tabular">
+                      {stockProfile.featureWeights.map((fw) => {
+                        const wBefore = fw.clusterWeightBefore[weightActionTab];
+                        const wAfter = fw.clusterWeightAfter[weightActionTab];
+                        const gAfter = fw.gammaWeightAfter[weightActionTab];
+                        const expAfter = fw.stockExposureAfter[weightActionTab];
+                        return (
+                          <tr key={fw.key} className="hover:bg-[#161F30]/50">
+                            <td className="py-2 px-3 font-sans text-slate-200">{fw.label}</td>
+                            <td className="py-2 px-3 text-right text-slate-300">
+                              {fw.meanStockPhi >= 0 ? '+' : ''}
+                              {fw.meanStockPhi.toFixed(3)}
+                            </td>
+                            <td className="py-2 px-3 text-right text-slate-500">{wBefore.toFixed(3)}</td>
+                            <td className={`py-2 px-3 text-right font-medium ${wAfter >= 0 ? 'text-sky-300' : 'text-rose-300'}`}>
+                              {wAfter >= 0 ? '+' : ''}
+                              {wAfter.toFixed(3)}
+                            </td>
+                            <td className="py-2 px-3 text-right text-amber-400/90">
+                              {gAfter >= 0 ? '+' : ''}
+                              {gAfter.toFixed(3)}
+                            </td>
+                            <td className={`py-2 px-3 text-right font-semibold ${expAfter >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                              {expAfter >= 0 ? '+' : ''}
+                              {expAfter.toFixed(4)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                <div className="bg-[#111827] border border-slate-800 rounded-md p-4 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-slate-200">{stockProfile.code} 逐輪訓練步獎勵曲線</span>
+                    <div className="flex items-center gap-3 text-[11px]">
+                      <span className="text-sky-400">分群模型</span>
+                      <span className="text-amber-400">未分群對照</span>
+                    </div>
+                  </div>
+                  {stockRewardSvg && (
+                    <svg viewBox={`0 0 ${stockRewardSvg.W} ${stockRewardSvg.H}`} className="w-full h-[170px]">
+                      <line x1={stockRewardSvg.pad.l} y1={stockRewardSvg.zeroY} x2={stockRewardSvg.W - stockRewardSvg.pad.r} y2={stockRewardSvg.zeroY} stroke="rgba(148,163,184,0.25)" strokeDasharray="3 3" />
+                      <text x={stockRewardSvg.pad.l - 6} y={stockRewardSvg.pad.t + 6} textAnchor="end" fill="#64748B" fontSize="9" fontFamily="JetBrains Mono, monospace">
+                        {stockRewardSvg.maxY.toFixed(2)}
+                      </text>
+                      <text x={stockRewardSvg.pad.l - 6} y={stockRewardSvg.H - stockRewardSvg.pad.b} textAnchor="end" fill="#64748B" fontSize="9" fontFamily="JetBrains Mono, monospace">
+                        {stockRewardSvg.minY.toFixed(2)}
+                      </text>
+                      {stockRewardSvg.series.map((pt, i) => (
+                        <text key={pt.pass} x={stockRewardSvg.xAt(i)} y={stockRewardSvg.H - 8} textAnchor="middle" fill="#64748B" fontSize="9" fontFamily="JetBrains Mono, monospace">
+                          P{pt.pass}
+                        </text>
+                      ))}
+                      <path d={stockRewardSvg.gPath} fill="none" stroke="#F59E0B" strokeWidth="1.8" strokeDasharray="4 3" />
+                      <path d={stockRewardSvg.cPath} fill="none" stroke="#38BDF8" strokeWidth="2.3" />
+                    </svg>
+                  )}
+                </div>
+
+                <div className="bg-[#111827] border border-slate-800 rounded-md p-4 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-slate-200">{stockProfile.code} 三動作平均 Q 值逐輪分化軌跡</span>
+                    <div className="flex items-center gap-3 text-[11px]">
+                      <span className="text-sky-400">做多 (+1)</span>
+                      <span className="text-slate-300">觀望 (0)</span>
+                      <span className="text-rose-400">防禦 (-1)</span>
+                    </div>
+                  </div>
+                  {stockQSvg && (
+                    <svg viewBox={`0 0 ${stockQSvg.W} ${stockQSvg.H}`} className="w-full h-[170px]">
+                      <line x1={stockQSvg.pad.l} y1={stockQSvg.zeroY} x2={stockQSvg.W - stockQSvg.pad.r} y2={stockQSvg.zeroY} stroke="rgba(148,163,184,0.25)" strokeDasharray="3 3" />
+                      <text x={stockQSvg.pad.l - 6} y={stockQSvg.pad.t + 6} textAnchor="end" fill="#64748B" fontSize="9" fontFamily="JetBrains Mono, monospace">
+                        {stockQSvg.maxY.toFixed(2)}
+                      </text>
+                      <text x={stockQSvg.pad.l - 6} y={stockQSvg.H - stockQSvg.pad.b} textAnchor="end" fill="#64748B" fontSize="9" fontFamily="JetBrains Mono, monospace">
+                        {stockQSvg.minY.toFixed(2)}
+                      </text>
+                      {stockQSvg.series.map((pt, i) => (
+                        <text key={pt.pass} x={stockQSvg.xAt(i)} y={stockQSvg.H - 8} textAnchor="middle" fill="#64748B" fontSize="9" fontFamily="JetBrains Mono, monospace">
+                          P{pt.pass}
+                        </text>
+                      ))}
+                      <path d={stockQSvg.defPath} fill="none" stroke="#FB7185" strokeWidth="1.8" />
+                      <path d={stockQSvg.cashPath} fill="none" stroke="#94A3B8" strokeWidth="1.6" strokeDasharray="3 3" />
+                      <path d={stockQSvg.longPath} fill="none" stroke="#38BDF8" strokeWidth="2.3" />
+                    </svg>
+                  )}
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="py-8 text-center text-xs text-slate-400">
+              請於上方列表點選任意企業以展開訓練視覺化
+            </div>
+          )}
+        </div>
       </section>
     </div>
   );
@@ -2118,18 +3411,56 @@ function buildReadOnlyMonograph(c: ClusterTrainResult, exp: RealExperimentResult
   for (const m of members) sectorCounts.set(m.sector, (sectorCounts.get(m.sector) ?? 0) + 1);
   const sectors = Array.from(sectorCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 4).map((x) => x[0]);
   const clusterQual = exp.clusteringDiagnostics?.perClusterQuality.find((q) => q.clusterId === c.clusterId);
-  const sharpeDiff = c.testMetrics.sharpeRatio - c.gammaOnClusterTest.sharpeRatio;
-  const retDiff = c.testMetrics.cumulativeReturnPct - c.gammaOnClusterTest.cumulativeReturnPct;
+  const boundaryCount = clusterQual?.boundaryStockCount ?? 0;
+  const h1Test = evaluateH1Verdict(c.testMetrics, c.gammaOnClusterTest);
+  const h1Reserve = evaluateH1Verdict(c.reserveMetrics, c.gammaOnClusterReserve);
+
+  const modelPolicy =
+    exp.policySnapshots?.clusterModels.find((m) => m.clusterId === c.clusterId) ?? null;
+  const gammaPolicy = exp.policySnapshots?.gammaModel ?? null;
+
+  const topPolicyDrivers = RL_STATE_FEATURES.map((feat, idx) => {
+    const longWeight = modelPolicy ? modelPolicy.actionWeights[2][idx] : 0;
+    const gammaLongWeight = gammaPolicy ? gammaPolicy.actionWeights[2][idx] : 0;
+    return {
+      key: feat.key,
+      label: feat.label,
+      longWeight,
+      gammaLongWeight,
+      deltaVsGamma: longWeight - gammaLongWeight,
+    };
+  })
+    .sort((a, b) => Math.abs(b.longWeight) - Math.abs(a.longWeight))
+    .slice(0, 4);
+
+  const primaryDriver = topPolicyDrivers[0];
+  let coreTakeaway = '';
+  if (h1Test.status === 'supported') {
+    coreTakeaway = primaryDriver
+      ? `群組邊界濃縮有效訊號，強化「${primaryDriver.label}」權重使測試夏普領先 ${h1Test.sharpeDelta >= 0 ? '+' : ''}${h1Test.sharpeDelta.toFixed(2)}。`
+      : `分群獨立訓練模型有效隔離跨產業雜訊，測試期風險調整後績效全面優於未分群之對照模型。`;
+  } else if (h1Test.status === 'rejected') {
+    coreTakeaway =
+      boundaryCount > Math.max(3, Math.floor(c.memberCount * 0.25))
+        ? `低邊界樣本偏多（${boundaryCount} 檔 Margin < 0.35），使未分群之對照模型跨群共享樣本更具泛化優勢。`
+        : `測試期盤勢結構轉換使精簡樣本對極端波動較敏感，未分群之對照模型於此群組佔優。`;
+  } else {
+    coreTakeaway = `分群獨立訓練模型與未分群之對照模型各有勝負（ΔSharpe ${h1Test.sharpeDelta >= 0 ? '+' : ''}${h1Test.sharpeDelta.toFixed(2)}、ΔReturn ${h1Test.returnDelta >= 0 ? '+' : ''}${h1Test.returnDelta.toFixed(2)}%）。`;
+  }
 
   const chapterOne = `本群組於訓練集（${exp.splitBoundaries.trainStart} ~ ${exp.splitBoundaries.trainEnd}）透過「${algoMeta.label}」萃取，納入 ${c.memberCount} 檔個股，主要產業為${sectors.length ? sectors.join('、') : '跨產業混合'}。年化波動度 ${c.centroid.annualVolPct.toFixed(1)}%、動能 ${c.centroid.momentum60dPct >= 0 ? '+' : ''}${c.centroid.momentum60dPct.toFixed(1)}%、最大回撤 ${c.centroid.maxDrawdownPct.toFixed(1)}%。`;
-  const chapterTwo = `在「${arch.fullName}」控制架構下，${c.modelName} 測試集夏普為 ${c.testMetrics.sharpeRatio.toFixed(2)}（未分群之對照模型 ${c.gammaOnClusterTest.sharpeRatio.toFixed(2)}，差值 ${sharpeDiff >= 0 ? '+' : ''}${sharpeDiff.toFixed(2)}），累積報酬差值 ${retDiff >= 0 ? '+' : ''}${retDiff.toFixed(2)}%。`;
+  const chapterTwo = `在「${arch.fullName}」控制架構下，${c.modelName} 測試集夏普為 ${c.testMetrics.sharpeRatio.toFixed(2)}（未分群之對照模型 ${c.gammaOnClusterTest.sharpeRatio.toFixed(2)}，差值 ${h1Test.sharpeDelta >= 0 ? '+' : ''}${h1Test.sharpeDelta.toFixed(2)}），累積報酬差值 ${h1Test.returnDelta >= 0 ? '+' : ''}${h1Test.returnDelta.toFixed(2)}%。`;
 
   return {
+    h1Test,
+    h1Reserve,
+    coreTakeaway,
+    topPolicyDrivers,
     chapterOne,
     chapterTwo,
     sectors,
     silhouetteScore: clusterQual?.avgSilhouette ?? null,
-    boundaryCount: clusterQual?.boundaryStockCount ?? 0,
+    boundaryCount,
     riskNote:
       c.centroid.annualVolPct > 35
         ? `高波動群組警訊：年化波動達 ${c.centroid.annualVolPct.toFixed(1)}%，流動性衝擊時換手摩擦風險較高。`
@@ -2140,9 +3471,10 @@ function buildReadOnlyMonograph(c: ClusterTrainResult, exp: RealExperimentResult
 export const ReadOnlyNLPCitations: React.FC<{
   experiment: RealExperimentResult;
   nlpSummaries: Record<string, NLPSummaryResponse>;
+  crossMatrix?: CrossFactorMatrixResult | null;
   selectedClusterId: number;
   onSelectClusterId: (id: number) => void;
-}> = ({ experiment, nlpSummaries, selectedClusterId, onSelectClusterId }) => {
+}> = ({ experiment, nlpSummaries, crossMatrix, selectedClusterId, onSelectClusterId }) => {
   const [citationFormat, setCitationFormat] = useState<'apa' | 'ieee'>('apa');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [expandAll, setExpandAll] = useState(false);
@@ -2171,7 +3503,7 @@ export const ReadOnlyNLPCitations: React.FC<{
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 pb-4 border-b border-slate-800/80">
           <div>
             <h2 className="text-base font-semibold text-slate-100">09. 群組深度歸納與研究專論（唯讀快照）</h2>
-            <p className="text-xs text-slate-400 mt-0.5">彙整各群組量化統計特徵、預先生成之實證摘要與學術引文</p>
+            <p className="text-xs text-slate-400 mt-0.5">彙整各群組量化統計特徵、策略驅動權重、預先生成之實證摘要與學術引文</p>
           </div>
           <button
             type="button"
@@ -2209,23 +3541,59 @@ export const ReadOnlyNLPCitations: React.FC<{
         {clustersToRender.map((cluster) => {
           const synth = buildReadOnlyMonograph(cluster, experiment);
           const preGen = nlpSummaries[String(cluster.clusterId)];
+          const bestArch = crossMatrix?.bestFitByCluster.find(
+            (b) => b.clusterId === cluster.clusterId
+          );
           return (
             <article key={cluster.clusterId} className="border border-slate-800/90 bg-[#111827] rounded-lg overflow-hidden">
-              <div className="px-6 py-4 border-b border-slate-800/80 bg-[#0D131F] space-y-1">
-                <div className="flex items-center gap-2 text-xs text-slate-400 font-mono-tabular">
-                  <span className="w-2.5 h-2.5 rounded-xs shrink-0" style={{ backgroundColor: cluster.color }} />
-                  <span className="font-semibold text-slate-100 font-sans">{cluster.modelName}</span>
-                  <span>·</span>
-                  <span>{cluster.memberCount} 檔</span>
-                  {synth.silhouetteScore !== null && (
-                    <span className="text-sky-400">· Silhouette {synth.silhouetteScore.toFixed(3)}</span>
-                  )}
+              <div className="px-6 py-4 border-b border-slate-800/80 bg-[#0D131F] flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-xs text-slate-400 font-mono-tabular">
+                    <span className="w-2.5 h-2.5 rounded-xs shrink-0" style={{ backgroundColor: cluster.color }} />
+                    <span className="font-semibold text-slate-100 font-sans">{cluster.modelName}</span>
+                    <span>·</span>
+                    <span>{cluster.memberCount} 檔</span>
+                    {synth.silhouetteScore !== null && (
+                      <span className="text-sky-400">· Silhouette {synth.silhouetteScore.toFixed(3)}</span>
+                    )}
+                    {bestArch && (
+                      <span className="text-emerald-400">· 最適架構 {bestArch.bestArchName}</span>
+                    )}
+                  </div>
+                  <h3 className="text-lg font-semibold text-slate-50">{cluster.label}</h3>
                 </div>
-                <h3 className="text-lg font-semibold text-slate-50">{cluster.label}</h3>
+                <div className="flex flex-wrap items-center gap-2 text-xs font-mono-tabular">
+                  <span
+                    className={`px-2.5 py-1 rounded border ${
+                      synth.h1Test.status === 'supported'
+                        ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/40'
+                        : synth.h1Test.status === 'rejected'
+                          ? 'bg-rose-500/10 text-rose-300 border-rose-500/40'
+                          : 'bg-amber-500/10 text-amber-300 border-amber-500/40'
+                    }`}
+                  >
+                    測試 {synth.h1Test.shortLabel}
+                  </span>
+                  <span
+                    className={`px-2.5 py-1 rounded border ${
+                      synth.h1Reserve.status === 'supported'
+                        ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/40'
+                        : synth.h1Reserve.status === 'rejected'
+                          ? 'bg-rose-500/10 text-rose-300 border-rose-500/40'
+                          : 'bg-amber-500/10 text-amber-300 border-amber-500/40'
+                    }`}
+                  >
+                    保留 {synth.h1Reserve.shortLabel}
+                  </span>
+                </div>
               </div>
 
               <div className="p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
                 <div className="lg:col-span-7 space-y-5">
+                  <div className="p-3 bg-[#0D131F] border border-slate-800 rounded text-xs text-sky-300 leading-relaxed">
+                    <strong className="text-slate-100 mr-1.5">核心實證結論：</strong>
+                    {synth.coreTakeaway}
+                  </div>
                   <div className="space-y-1.5">
                     <h4 className="text-xs font-semibold text-sky-400">I. 群組股價行為與邊界稽核</h4>
                     <p className="text-sm text-slate-300 leading-relaxed">{synth.chapterOne}</p>
@@ -2250,36 +3618,54 @@ export const ReadOnlyNLPCitations: React.FC<{
                     {preGen ? preGen.riskNote : synth.riskNote}
                   </div>
                 </div>
-                <div className="lg:col-span-5 bg-[#0D131F] border border-slate-800 rounded-md p-5 space-y-3 text-xs">
-                  <div className="font-medium text-slate-200 pb-2 border-b border-slate-800/70">群組實證帳本</div>
-                  <dl className="divide-y divide-slate-800/70">
-                    <div className="py-2 flex justify-between gap-4">
-                      <dt className="text-slate-400">主要產業</dt>
-                      <dd className="text-slate-200 text-right">{synth.sectors.join('、') || '--'}</dd>
+                <div className="lg:col-span-5 space-y-4">
+                  <div className="bg-[#0D131F] border border-slate-800 rounded-md p-5 space-y-3 text-xs">
+                    <div className="font-medium text-slate-200 pb-2 border-b border-slate-800/70">群組實證帳本</div>
+                    <dl className="divide-y divide-slate-800/70">
+                      <div className="py-2 flex justify-between gap-4">
+                        <dt className="text-slate-400">主要產業</dt>
+                        <dd className="text-slate-200 text-right">{synth.sectors.join('、') || '--'}</dd>
+                      </div>
+                      <div className="py-2 flex justify-between gap-4">
+                        <dt className="text-slate-400">群內代表個股</dt>
+                        <dd className="text-slate-200 font-mono-tabular text-right">
+                          {cluster.representativeStocks.map((s) => `${s.code} ${s.name}`).join(' · ')}
+                        </dd>
+                      </div>
+                      <div className="py-2 flex justify-between gap-4">
+                        <dt className="text-slate-400">測試夏普 (分群 vs 未分群)</dt>
+                        <dd className="font-mono-tabular">
+                          <span className="text-sky-400 font-semibold">{cluster.testMetrics.sharpeRatio.toFixed(2)}</span>
+                          <span className="text-slate-500 mx-1">/</span>
+                          <span className="text-amber-400">{cluster.gammaOnClusterTest.sharpeRatio.toFixed(2)}</span>
+                        </dd>
+                      </div>
+                      <div className="py-2 flex justify-between gap-4">
+                        <dt className="text-slate-400">保留集夏普 (分群 vs 未分群)</dt>
+                        <dd className="font-mono-tabular">
+                          <span className="text-violet-400 font-semibold">{cluster.reserveMetrics.sharpeRatio.toFixed(2)}</span>
+                          <span className="text-slate-500 mx-1">/</span>
+                          <span className="text-amber-400">{cluster.gammaOnClusterReserve.sharpeRatio.toFixed(2)}</span>
+                        </dd>
+                      </div>
+                    </dl>
+                  </div>
+
+                  <div className="bg-[#0D131F] border border-slate-800 rounded-md p-4 space-y-2 text-xs">
+                    <div className="font-medium text-slate-200">關鍵多頭策略驅動特徵</div>
+                    <div className="divide-y divide-slate-800/60 font-mono-tabular text-[11px]">
+                      {synth.topPolicyDrivers.map((drv) => (
+                        <div key={drv.key} className="py-1.5 flex items-center justify-between gap-2">
+                          <span className="font-sans text-slate-300 truncate">{drv.label}</span>
+                          <span className="whitespace-nowrap">
+                            <span className="text-sky-400">{drv.longWeight >= 0 ? '+' : ''}{drv.longWeight.toFixed(3)}</span>
+                            <span className="text-slate-500 mx-1">/</span>
+                            <span className="text-amber-400">{drv.gammaLongWeight >= 0 ? '+' : ''}{drv.gammaLongWeight.toFixed(3)}</span>
+                          </span>
+                        </div>
+                      ))}
                     </div>
-                    <div className="py-2 flex justify-between gap-4">
-                      <dt className="text-slate-400">群內代表個股</dt>
-                      <dd className="text-slate-200 font-mono-tabular text-right">
-                        {cluster.representativeStocks.map((s) => `${s.code} ${s.name}`).join(' · ')}
-                      </dd>
-                    </div>
-                    <div className="py-2 flex justify-between gap-4">
-                      <dt className="text-slate-400">測試夏普 (分群 vs 未分群)</dt>
-                      <dd className="font-mono-tabular">
-                        <span className="text-sky-400 font-semibold">{cluster.testMetrics.sharpeRatio.toFixed(2)}</span>
-                        <span className="text-slate-500 mx-1">/</span>
-                        <span className="text-amber-400">{cluster.gammaOnClusterTest.sharpeRatio.toFixed(2)}</span>
-                      </dd>
-                    </div>
-                    <div className="py-2 flex justify-between gap-4">
-                      <dt className="text-slate-400">保留集夏普 (分群 vs 未分群)</dt>
-                      <dd className="font-mono-tabular">
-                        <span className="text-violet-400 font-semibold">{cluster.reserveMetrics.sharpeRatio.toFixed(2)}</span>
-                        <span className="text-slate-500 mx-1">/</span>
-                        <span className="text-amber-400">{cluster.gammaOnClusterReserve.sharpeRatio.toFixed(2)}</span>
-                      </dd>
-                    </div>
-                  </dl>
+                  </div>
                 </div>
               </div>
             </article>

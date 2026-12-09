@@ -13,6 +13,7 @@ import {
   Menu,
   Sliders,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   ACADEMIC_CITATIONS,
@@ -31,6 +32,7 @@ import {
   ReadOnlyCrossFactorMatrix,
   ReadOnlyDataPipeline,
   ReadOnlyDecisionAttribution,
+  ReadOnlyExpressSummary,
   ReadOnlyNLPCitations,
   ReadOnlyRLConvergence,
   ReadOnlySpectrumExplorer,
@@ -39,6 +41,7 @@ import type { ExportedReportSnapshot } from './types';
 import { WorkflowStepper } from '../components/WorkflowStepper';
 
 export type ReportTab =
+  | 'express'
   | 'data-pipeline'
   | 'clustering-diag'
   | 'clustering'
@@ -49,8 +52,10 @@ export type ReportTab =
   | 'overview'
   | 'nlp-citations';
 
+type PipelineTab = Exclude<ReportTab, 'express'>;
+
 const NAV_ITEMS: Array<{
-  id: ReportTab;
+  id: PipelineTab;
   index: string;
   label: string;
   shortTitle: string;
@@ -68,7 +73,7 @@ const NAV_ITEMS: Array<{
 ];
 
 export default function ReportApp() {
-  const [activeTab, setActiveTab] = useState<ReportTab>('data-pipeline');
+  const [activeTab, setActiveTab] = useState<ReportTab>('express');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<ExportedReportSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -160,7 +165,10 @@ export default function ReportApp() {
     URL.revokeObjectURL(url);
   };
 
-  const activeNav = NAV_ITEMS.find((item) => item.id === activeTab) ?? NAV_ITEMS[0];
+  const activeNav =
+    activeTab === 'express'
+      ? { shortTitle: '實證快照總覽' }
+      : (NAV_ITEMS.find((item) => item.id === activeTab) ?? NAV_ITEMS[0]);
 
   return (
     <div className="min-h-screen bg-[#090D16] text-slate-100 flex">
@@ -175,6 +183,20 @@ export default function ReportApp() {
         </div>
 
         <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+          <button
+            type="button"
+            onClick={() => setActiveTab('express')}
+            className={`w-full flex items-center gap-3 px-3 py-2 text-xs font-medium rounded-md transition-colors text-left whitespace-nowrap cursor-pointer ${
+              activeTab === 'express'
+                ? 'bg-sky-500/15 text-sky-300 border border-sky-500/40'
+                : 'text-slate-300 hover:text-slate-100 hover:bg-[#111827]'
+            }`}
+          >
+            <Zap className="w-4 h-4 shrink-0 text-sky-400" />
+            <span>00. 實證快照總覽（單頁整合）</span>
+          </button>
+          <div className="my-2 border-t border-slate-800/80" />
+
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
@@ -223,6 +245,21 @@ export default function ReportApp() {
               </button>
             </div>
             <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('express');
+                  setMobileMenuOpen(false);
+                }}
+                className={`w-full flex items-center gap-3 px-3 py-2 text-xs font-medium rounded-md text-left cursor-pointer ${
+                  activeTab === 'express' ? 'bg-sky-500/15 text-sky-300' : 'text-slate-300'
+                }`}
+              >
+                <Zap className="w-4 h-4 shrink-0 text-sky-400" />
+                <span>00. 實證快照總覽（單頁整合）</span>
+              </button>
+              <div className="my-2 border-t border-slate-800/80" />
+
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 return (
@@ -284,8 +321,8 @@ export default function ReportApp() {
         <main className="flex-1 px-4 lg:px-8 py-6 max-w-[1440px] w-full mx-auto space-y-6">
           <WorkflowStepper
             items={NAV_ITEMS}
-            activeId={activeTab}
-            onSelect={setActiveTab}
+            activeId={activeTab === 'express' ? 'data-pipeline' : activeTab}
+            onSelect={(id) => setActiveTab(id)}
             clusteringConfig={snapshot?.experiment.config.clustering}
             experiment={snapshot?.experiment ?? null}
             syncStatus={snapshot?.syncStatus ?? null}
@@ -303,6 +340,7 @@ export default function ReportApp() {
                 : null
             }
             readOnlySnapshot
+            isExpressMode={activeTab === 'express'}
           />
 
           {errorMsg && (
@@ -318,6 +356,24 @@ export default function ReportApp() {
             </div>
           ) : (
             <>
+              {activeTab === 'express' && (
+                <ReadOnlyExpressSummary
+                  snapshot={snapshot}
+                  selectedClusterId={activeClusterId}
+                  onSelectClusterId={setActiveClusterId}
+                  onNavigateTab={(tab, cid) => {
+                    if (typeof cid === 'number') {
+                      handleSelectClusterAndNavigate(cid, tab);
+                    } else {
+                      setActiveTab(tab);
+                      if (typeof window !== 'undefined') {
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }
+                    }
+                  }}
+                />
+              )}
+
               {activeTab === 'data-pipeline' && (
                 <ReadOnlyDataPipeline
                   universe={snapshot.universe}
@@ -346,6 +402,7 @@ export default function ReportApp() {
                   experiment={snapshot.experiment}
                   selectedClusterId={activeClusterId}
                   onSelectClusterId={setActiveClusterId}
+                  availableTrainingCodes={snapshot.availableTrainingCodes ?? []}
                 />
               )}
 
@@ -389,6 +446,7 @@ export default function ReportApp() {
                 <ReadOnlyNLPCitations
                   experiment={snapshot.experiment}
                   nlpSummaries={snapshot.nlpSummaries}
+                  crossMatrix={snapshot.crossMatrix}
                   selectedClusterId={activeClusterId}
                   onSelectClusterId={setActiveClusterId}
                 />

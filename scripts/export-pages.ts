@@ -13,6 +13,7 @@ import {
   RealExperimentResult,
   StockDecisionTraceResponse,
   StockTimeSeriesDetail,
+  StockTrainingProfileResponse,
 } from '../src/shared/quantModel.ts';
 import {
   ensurePrioritySeedCached,
@@ -23,6 +24,7 @@ import {
   getCrossFactorJobStatus,
   getLatestCrossFactorMatrix,
   getLatestExperimentResult,
+  getStockTrainingProfile,
   runRealClusterVsGammaExperiment,
   startCrossFactorMatrixJob,
   traceStockDecisions,
@@ -40,11 +42,13 @@ const DOCS_DIR = path.resolve(ROOT_DIR, 'docs');
 const DATA_DIR = path.join(DOCS_DIR, 'data');
 const SERIES_DIR = path.join(DATA_DIR, 'series');
 const TRACES_DIR = path.join(DATA_DIR, 'traces');
+const TRAINING_DIR = path.join(DATA_DIR, 'training');
 
 const ARGS = new Set(process.argv.slice(2));
 const EXPORT_ALL = ARGS.has('--all');
 const SKIP_NLP = ARGS.has('--skip-nlp');
 const DEFAULT_MAX_STOCK_FILES = 250;
+const DEFAULT_MAX_TRAINING_FILES = 40;
 
 const CANDIDATE_SERVER_URLS = Array.from(
   new Set(
@@ -78,7 +82,7 @@ async function resolveLiveServerUrl(): Promise<string | null> {
   for (const baseUrl of CANDIDATE_SERVER_URLS) {
     try {
       const res = await fetch(`${baseUrl}/api/rl/latest`, {
-        signal: AbortSignal.timeout(2000),
+        signal: AbortSignal.timeout(5000),
       });
       if (!res.ok) continue;
       const ct = res.headers.get('content-type') || '';
@@ -134,8 +138,12 @@ async function main() {
   fs.renameSync(builtReportHtml, indexHtml);
   fs.writeFileSync(path.join(DOCS_DIR, '.nojekyll'), '');
 
+  fs.rmSync(SERIES_DIR, { recursive: true, force: true });
+  fs.rmSync(TRACES_DIR, { recursive: true, force: true });
+  fs.rmSync(TRAINING_DIR, { recursive: true, force: true });
   fs.mkdirSync(SERIES_DIR, { recursive: true });
   fs.mkdirSync(TRACES_DIR, { recursive: true });
+  fs.mkdirSync(TRAINING_DIR, { recursive: true });
 
   const liveServerUrl = await resolveLiveServerUrl();
   console.log(
@@ -155,7 +163,9 @@ async function main() {
     ]);
 
     let crossStatus = await fetchJson<CrossFactorJobStatus>(
-      `${liveServerUrl}/api/rl/cross-matrix/status`
+      `${liveServerUrl}/api/rl/cross-matrix/status`,
+      undefined,
+      60_000
     );
     if (!crossStatus.result) {
       if (!crossStatus.running) {
@@ -166,14 +176,17 @@ async function main() {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(experiment.config),
-          }
+          },
+          60_000
         );
       }
-      const deadline = Date.now() + 120_000;
+      const deadline = Date.now() + 240_000;
       while (crossStatus.running && Date.now() < deadline) {
-        await sleep(300);
+        await sleep(500);
         crossStatus = await fetchJson<CrossFactorJobStatus>(
-          `${liveServerUrl}/api/rl/cross-matrix/status`
+          `${liveServerUrl}/api/rl/cross-matrix/status`,
+          undefined,
+          60_000
         );
       }
     }
@@ -201,11 +214,16 @@ async function main() {
   const targetCodes = buildPrioritizedCodes(experiment, maxStocks);
 
   console.log(
-    `[export-pages] 3/4 Exporting per-stock series & decision traces (${targetCodes.length} of ${experiment.stockResults.length} eligible stocks)...`
+    `[export-pages] 3/4 Exporting per-stock series, decision traces & training profiles (${targetCodes.length} of ${experiment.stockResults.length} eligible stocks)...`
   );
 
   const availableSeriesCodes: string[] = [];
   const availableTraceCodes: string[] = [];
+  const availableTrainingCodes: string[] = [];
+
+  const maxTrainingStocks = EXPORT_ALL
+    ? Number.POSITIVE_INFINITY
+    : DEFAULT_MAX_TRAINING_FILES;
 
   for (let i = 0; i < targetCodes.length; i++) {
     const code = targetCodes[i];
@@ -247,6 +265,26 @@ async function main() {
       };
       fs.writeFileSync(path.join(TRACES_DIR, `${code}.json`), JSON.stringify(traceBundle));
       availableTraceCodes.push(code);
+
+      if (availableTrainingCodes.length < maxTrainingStocks) {
+        try {
+          const trainingProfile = liveServerUrl
+            ? await fetchJson<StockTrainingProfileResponse>(
+                `${liveServerUrl}/api/rl/stock-training/${encodeURIComponent(code)}`,
+                undefined,
+                30_000
+              )
+            : await getStockTrainingProfile(code);
+          fs.writeFileSync(
+            path.join(TRAINING_DIR, `${code}.json`),
+            JSON.stringify(trainingProfile)
+          );
+          availableTrainingCodes.push(code);
+        } catch (trainErr) {
+          const msg = trainErr instanceof Error ? trainErr.message : String(trainErr);
+          console.warn(`[export-pages] Training profile skipped for ${code}: ${msg}`);
+        }
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.warn(`[export-pages] Skipped ${code}: ${msg}`);
@@ -309,6 +347,7 @@ async function main() {
     nlpSummaries,
     availableSeriesCodes,
     availableTraceCodes,
+    availableTrainingCodes,
   };
 
   const snapshotPath = path.join(DATA_DIR, 'snapshot.json');
@@ -320,6 +359,7 @@ async function main() {
   console.log(`  - Snapshot:   ${path.relative(ROOT_DIR, snapshotPath)} (${snapshotMb} MB)`);
   console.log(`  - Series:     ${availableSeriesCodes.length} files in docs/data/series/`);
   console.log(`  - Traces:     ${availableTraceCodes.length} files in docs/data/traces/`);
+  console.log(`  - Training:   ${availableTrainingCodes.length} files in docs/data/training/`);
   console.log(`  - NLP cache:  ${Object.keys(nlpSummaries).length} cluster summaries`);
 }
 

@@ -19,6 +19,7 @@ export interface ExportedReportSnapshot {
   nlpSummaries: Record<string, NLPSummaryResponse>;
   availableSeriesCodes: string[];
   availableTraceCodes: string[];
+  availableTrainingCodes?: string[];
 }
 
 export interface ExportedStockTraceBundle {
