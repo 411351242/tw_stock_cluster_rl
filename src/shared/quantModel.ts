@@ -755,6 +755,77 @@ export interface StockVerificationRow {
   testGammaSharpe?: number;
   testClusterRmse?: number;
   testGammaRmse?: number;
+  trainPass1Reward?: number;
+  trainFinalReward?: number;
+  trainRewardDelta?: number;
+  trainLongPct?: number;
+  trainDefensivePct?: number;
+  trainFinalQSpread?: number;
+}
+
+export interface StockTrainPassPoint {
+  pass: number;
+  epsilon: number;
+  clusterAvgReward: number;
+  gammaAvgReward: number;
+  clusterTdLoss: number;
+  gammaTdLoss: number;
+  clusterQDef: number;
+  clusterQCash: number;
+  clusterQLong: number;
+  gammaQDef: number;
+  gammaQCash: number;
+  gammaQLong: number;
+  defensivePct: number;
+  cashPct: number;
+  longPct: number;
+}
+
+export interface StockTrainFeatureContrastRow {
+  key: string;
+  label: string;
+  shortLabel: string;
+  meanStockPhi: number;
+  clusterWeightBefore: [number, number, number];
+  clusterWeightAfter: [number, number, number];
+  gammaWeightAfter: [number, number, number];
+  stockExposureAfter: [number, number, number];
+  gammaExposureAfter: [number, number, number];
+}
+
+export interface StockTrainingProfileResponse {
+  code: string;
+  name: string;
+  market: MarketType;
+  sector: string;
+  clusterId: number;
+  modelName: string;
+  clusterLabel: string;
+  rlArchitecture: RLArchitectureId;
+  rlArchName: string;
+  trainDateRange: string;
+  trainSampleDays: number;
+  passes: number;
+  preVsPost: {
+    pass1: {
+      clusterReward: number;
+      gammaReward: number;
+      clusterQ: [number, number, number];
+      gammaQ: [number, number, number];
+      clusterActionPct: [number, number, number];
+      gammaActionPct: [number, number, number];
+    };
+    finalPass: {
+      clusterReward: number;
+      gammaReward: number;
+      clusterQ: [number, number, number];
+      gammaQ: [number, number, number];
+      clusterActionPct: [number, number, number];
+      gammaActionPct: [number, number, number];
+    };
+  };
+  featureWeights: StockTrainFeatureContrastRow[];
+  passSeries: StockTrainPassPoint[];
 }
 
 export interface RealExperimentResult {

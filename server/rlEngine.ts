@@ -28,6 +28,9 @@ import {
   StockBoundaryAuditRow,
   StockDayTraceRow,
   StockDecisionTraceResponse,
+  StockTrainFeatureContrastRow,
+  StockTrainPassPoint,
+  StockTrainingProfileResponse,
   StockVerificationRow,
   TrainConfig,
   TrainingPassTrace,
@@ -1034,6 +1037,13 @@ function runClusteringAndDiagnostics(
   };
 }
 
+interface StockPassTelemetry {
+  avgReward: number;
+  avgTdLoss: number;
+  avgQ: [number, number, number];
+  actionPct: [number, number, number];
+}
+
 function trainUnifiedAgentOnStockPaths(
   stocks: PreparedStock[],
   featureMeans: number[],
@@ -1041,7 +1051,8 @@ function trainUnifiedAgentOnStockPaths(
   config: TrainConfig,
   agent: UnifiedRLAgent,
   pass: number,
-  epsilon: number
+  epsilon: number,
+  collectPerStock?: Map<string, StockPassTelemetry>
 ): { avgReward: number; avgTdLoss: number } {
   const alpha = config.learningRate;
   const gamma = config.gamma;
@@ -1054,11 +1065,24 @@ function trainUnifiedAgentOnStockPaths(
     const trainRows = st.rows.filter((r) => r.split === 'TRAIN');
     if (trainRows.length < 30) continue;
 
+    let stReward = 0;
+    let stTdLoss = 0;
+    let stSteps = 0;
+    const stActions: [number, number, number] = [0, 0, 0];
+    const stQSums: [number, number, number] = [0, 0, 0];
+
     let prevPos = 0;
     for (let t = 25; t < trainRows.length - 1; t++) {
       const phi = standardizeState(extractRawState(trainRows[t]), featureMeans, featureStds);
       const nextPhi = standardizeState(extractRawState(trainRows[t + 1]), featureMeans, featureStds);
       const nextRet = clamp(trainRows[t + 1].ret1dPct / 100, -0.1, 0.1);
+
+      if (collectPerStock) {
+        const preScores = getAgentActionScores(agent, phi);
+        stQSums[0] += preScores[0];
+        stQSums[1] += preScores[1];
+        stQSums[2] += preScores[2];
+      }
 
       const detHash =
         (((t + pass * 131) * 2654435761 + st.rec.code.charCodeAt(0) * 97) >>> 0) / 4294967295;
@@ -1178,6 +1202,30 @@ function trainUnifiedAgentOnStockPaths(
       totalReward += reward;
       totalTdLoss += Math.abs(tdError);
       steps++;
+
+      if (collectPerStock) {
+        stActions[actionIdx]++;
+        stReward += reward;
+        stTdLoss += Math.abs(tdError);
+        stSteps++;
+      }
+    }
+
+    if (collectPerStock && stSteps > 0) {
+      collectPerStock.set(st.rec.code, {
+        avgReward: Number((stReward / stSteps).toFixed(4)),
+        avgTdLoss: Number((stTdLoss / stSteps).toFixed(4)),
+        avgQ: [
+          Number((stQSums[0] / stSteps).toFixed(4)),
+          Number((stQSums[1] / stSteps).toFixed(4)),
+          Number((stQSums[2] / stSteps).toFixed(4)),
+        ],
+        actionPct: [
+          Number(((stActions[0] / stSteps) * 100).toFixed(1)),
+          Number(((stActions[1] / stSteps) * 100).toFixed(1)),
+          Number(((stActions[2] / stSteps) * 100).toFixed(1)),
+        ],
+      });
     }
   }
 
@@ -1782,12 +1830,21 @@ function trainAndEvaluateSingleArchitecture(
   );
 
   const passTraces: TrainingPassTrace[] = [];
+  const clusterPass1Telemetry = new Map<string, StockPassTelemetry>();
+  const clusterFinalTelemetry = new Map<string, StockPassTelemetry>();
 
   for (let pass = 1; pass <= config.passes; pass++) {
     const epsilon = Math.max(0.03, 0.32 * Math.pow(0.68, pass - 1));
     const clusterAvgRewards: Record<number, number> = {};
     let lossSum = 0;
     let activeClusters = 0;
+
+    const collectMap =
+      pass === 1
+        ? clusterPass1Telemetry
+        : pass === config.passes
+          ? clusterFinalTelemetry
+          : undefined;
 
     for (let k = 0; k < K; k++) {
       const members = stocksByCluster[k];
@@ -1802,7 +1859,8 @@ function trainAndEvaluateSingleArchitecture(
         config,
         clusterAgents[k],
         pass,
-        epsilon
+        epsilon,
+        collectMap
       );
       clusterAvgRewards[k] = res.avgReward;
       lossSum += res.avgTdLoss;
@@ -1916,6 +1974,10 @@ function trainAndEvaluateSingleArchitecture(
       const gt = gTest.perStock.get(m.rec.code);
       const cr = cRes.perStock.get(m.rec.code);
       const gr = gRes.perStock.get(m.rec.code);
+      const p1 = clusterPass1Telemetry.get(m.rec.code);
+      const pEnd = clusterFinalTelemetry.get(m.rec.code);
+      const pass1R = p1?.avgReward ?? 0;
+      const finalR = pEnd?.avgReward ?? 0;
       stockResults.push({
         code: m.rec.code,
         name: m.rec.name,
@@ -1944,6 +2006,14 @@ function trainAndEvaluateSingleArchitecture(
         testGammaSharpe: gt?.sharpe ?? 0,
         testClusterRmse: ct?.rmsePct ?? 0,
         testGammaRmse: gt?.rmsePct ?? 0,
+        trainPass1Reward: pass1R,
+        trainFinalReward: finalR,
+        trainRewardDelta: Number((finalR - pass1R).toFixed(4)),
+        trainLongPct: pEnd?.actionPct[2] ?? 0,
+        trainDefensivePct: pEnd?.actionPct[0] ?? 0,
+        trainFinalQSpread: pEnd
+          ? Number((pEnd.avgQ[2] - pEnd.avgQ[0]).toFixed(4))
+          : 0,
       });
     }
   }
@@ -2127,6 +2197,7 @@ export async function runRealClusterVsGammaExperiment(
     featureStds,
     preparedByCode,
   };
+  stockTrainingProfileCache.clear();
   saveRLBundleToDisk({
     result,
     clusterAgents: trained.clusterAgents,
@@ -2342,6 +2413,280 @@ export async function traceStockDecisions(
     gammaDirAccPct: Number(((gDirOk / Math.max(1, traceRows.length)) * 100).toFixed(1)),
     rows: traceRows,
   };
+}
+
+const stockTrainingProfileCache = new Map<string, StockTrainingProfileResponse>();
+
+function reconstructPreparedStockFromCache(
+  stockRes: StockVerificationRow,
+  rec: CachedTickerRecord,
+  splitBoundaries: RealExperimentResult['splitBoundaries']
+): PreparedStock {
+  const rows = computeCausalProcessedRows(rec.bars, splitBoundaries.trainEnd, splitBoundaries.testEnd);
+  return {
+    rec,
+    rows,
+    rawFeatures: {
+      annualVol: stockRes.trainAnnualVolPct,
+      momentum: stockRes.trainMom60dPct,
+      meanRet1d: 0,
+      maxDrawdown: stockRes.trainMaxDrawdownPct,
+      downsideVol: stockRes.trainDownsideVolPct,
+      trendR2: stockRes.trainTrendR2,
+    },
+    featureVec: [],
+    pcaX: stockRes.pcaX,
+    pcaY: stockRes.pcaY,
+    clusterId: stockRes.clusterId,
+    distAssigned: 0,
+    nearestAltClusterId: stockRes.nearestAltClusterId,
+    distNearestAlt: 0,
+    silhouette: stockRes.silhouette,
+  };
+}
+
+// On-demand deterministic pass-by-pass RL training replay & pre/post Q/weight contrast for any enterprise
+export async function getStockTrainingProfile(
+  rawCode: string
+): Promise<StockTrainingProfileResponse> {
+  hydrateRLCachesFromDisk();
+  if (!latestTrainedBundle) {
+    await runRealClusterVsGammaExperiment();
+  }
+  const bundle = latestTrainedBundle;
+  if (!bundle) {
+    throw new Error('尚未完成強化學習模型訓練');
+  }
+
+  const code = String(rawCode ?? '').trim().toUpperCase();
+  const cacheKey = `${bundle.result.runId}_${code}`;
+  const cached = stockTrainingProfileCache.get(cacheKey);
+  if (cached) return cached;
+
+  const stockRes = bundle.result.stockResults.find((s) => s.code === code);
+  if (!stockRes) {
+    throw new Error(`在目前訓練合格名單中找不到代號 ${code}`);
+  }
+
+  const config = bundle.result.config;
+  const sb = bundle.result.splitBoundaries;
+  const allSeries = bundle.preparedByCode ? null : getAllCachedSeries();
+  const seriesByCode = new Map<string, CachedTickerRecord>();
+  if (allSeries) {
+    for (const r of allSeries) seriesByCode.set(r.code, r);
+  }
+
+  const getOrBuildPrepared = (sr: StockVerificationRow): PreparedStock | null => {
+    const existing = bundle.preparedByCode?.get(sr.code);
+    if (existing) return existing;
+    const rec = seriesByCode.get(sr.code);
+    if (!rec) return null;
+    return reconstructPreparedStockFromCache(sr, rec, sb);
+  };
+
+  const targetPrepared = getOrBuildPrepared(stockRes);
+  if (!targetPrepared) {
+    throw new Error(`找不到代號 ${code} 的五年期歷史日線資料`);
+  }
+
+  const trainRows = targetPrepared.rows.filter((r) => r.split === 'TRAIN');
+  const meanPhi = new Array(FEATURE_DIM).fill(0);
+  let trainSamples = 0;
+  for (let t = 25; t < trainRows.length - 1; t++) {
+    const phi = standardizeState(extractRawState(trainRows[t]), bundle.featureMeans, bundle.featureStds);
+    for (let j = 0; j < FEATURE_DIM; j++) meanPhi[j] += phi[j];
+    trainSamples++;
+  }
+  if (trainSamples > 0) {
+    for (let j = 0; j < FEATURE_DIM; j++) meanPhi[j] /= trainSamples;
+  }
+
+  // Reconstruct cluster peers & gamma peers cleanly matching training order
+  const sameClusterRows = bundle.result.stockResults
+    .filter((s) => s.clusterId === stockRes.clusterId)
+    .sort((a, b) => a.code.localeCompare(b.code));
+  const clusterPeers: PreparedStock[] = [];
+  for (const sr of sameClusterRows) {
+    const p = getOrBuildPrepared(sr);
+    if (p) clusterPeers.push(p);
+  }
+  if (!clusterPeers.some((p) => p.rec.code === code)) {
+    clusterPeers.push(targetPrepared);
+  }
+
+  const allStockRows = [...bundle.result.stockResults].sort((a, b) => a.code.localeCompare(b.code));
+  const gammaPeers: PreparedStock[] = [];
+  if (allStockRows.length <= 280) {
+    for (const sr of allStockRows) {
+      const p = getOrBuildPrepared(sr);
+      if (p) gammaPeers.push(p);
+    }
+  } else {
+    // Stratified deterministic subset keeping target + peers while bounding replay latency (<25ms)
+    const step = Math.max(1, Math.floor(allStockRows.length / 220));
+    const seen = new Set<string>([code]);
+    gammaPeers.push(targetPrepared);
+    for (let i = 0; i < allStockRows.length; i += step) {
+      const sr = allStockRows[i];
+      if (seen.has(sr.code)) continue;
+      const p = getOrBuildPrepared(sr);
+      if (p) {
+        gammaPeers.push(p);
+        seen.add(sr.code);
+      }
+    }
+  }
+
+  const clusterReplayAgent = createUnifiedAgent(config.rlArchitecture);
+  const gammaReplayAgent = createUnifiedAgent(config.rlArchitecture);
+  const passSeries: StockTrainPassPoint[] = [];
+
+  for (let pass = 1; pass <= config.passes; pass++) {
+    const epsilon = Math.max(0.03, 0.32 * Math.pow(0.68, pass - 1));
+    const cTelemetry = new Map<string, StockPassTelemetry>();
+    const gTelemetry = new Map<string, StockPassTelemetry>();
+
+    trainUnifiedAgentOnStockPaths(
+      clusterPeers,
+      bundle.featureMeans,
+      bundle.featureStds,
+      config,
+      clusterReplayAgent,
+      pass,
+      epsilon,
+      cTelemetry
+    );
+    trainUnifiedAgentOnStockPaths(
+      gammaPeers,
+      bundle.featureMeans,
+      bundle.featureStds,
+      config,
+      gammaReplayAgent,
+      pass,
+      epsilon,
+      gTelemetry
+    );
+
+    const ct = cTelemetry.get(code) ?? {
+      avgReward: 0,
+      avgTdLoss: 0,
+      avgQ: [0, 0, 0],
+      actionPct: [33.3, 33.4, 33.3],
+    };
+    const gt = gTelemetry.get(code) ?? {
+      avgReward: 0,
+      avgTdLoss: 0,
+      avgQ: [0, 0, 0],
+      actionPct: [33.3, 33.4, 33.3],
+    };
+
+    passSeries.push({
+      pass,
+      epsilon: Number(epsilon.toFixed(3)),
+      clusterAvgReward: ct.avgReward,
+      gammaAvgReward: gt.avgReward,
+      clusterTdLoss: ct.avgTdLoss,
+      gammaTdLoss: gt.avgTdLoss,
+      clusterQDef: ct.avgQ[0],
+      clusterQCash: ct.avgQ[1],
+      clusterQLong: ct.avgQ[2],
+      gammaQDef: gt.avgQ[0],
+      gammaQCash: gt.avgQ[1],
+      gammaQLong: gt.avgQ[2],
+      defensivePct: ct.actionPct[0],
+      cashPct: ct.actionPct[1],
+      longPct: ct.actionPct[2],
+    });
+  }
+
+  const trainedClusterAgent = bundle.clusterAgents[stockRes.clusterId] ?? clusterReplayAgent;
+  const trainedGammaAgent = bundle.gammaAgent ?? gammaReplayAgent;
+  const cWeightsAfter = getEffectiveActionWeights(trainedClusterAgent);
+  const gWeightsAfter = getEffectiveActionWeights(trainedGammaAgent);
+
+  const featureWeights: StockTrainFeatureContrastRow[] = RL_STATE_FEATURES.map((feat, j) => {
+    const phiVal = Number(meanPhi[j].toFixed(4));
+    const cAfter: [number, number, number] = [
+      cWeightsAfter[0][j],
+      cWeightsAfter[1][j],
+      cWeightsAfter[2][j],
+    ];
+    const gAfter: [number, number, number] = [
+      gWeightsAfter[0][j],
+      gWeightsAfter[1][j],
+      gWeightsAfter[2][j],
+    ];
+    return {
+      key: feat.key,
+      label: feat.label,
+      shortLabel: feat.shortLabel,
+      meanStockPhi: phiVal,
+      clusterWeightBefore: [0, 0, 0],
+      clusterWeightAfter: cAfter,
+      gammaWeightAfter: gAfter,
+      stockExposureAfter: [
+        Number((phiVal * cAfter[0]).toFixed(4)),
+        Number((phiVal * cAfter[1]).toFixed(4)),
+        Number((phiVal * cAfter[2]).toFixed(4)),
+      ],
+      gammaExposureAfter: [
+        Number((phiVal * gAfter[0]).toFixed(4)),
+        Number((phiVal * gAfter[1]).toFixed(4)),
+        Number((phiVal * gAfter[2]).toFixed(4)),
+      ],
+    };
+  });
+
+  const firstP = passSeries[0];
+  const lastP = passSeries[passSeries.length - 1] ?? firstP;
+  const clusterMeta = bundle.result.clusters.find((c) => c.clusterId === stockRes.clusterId);
+  const archMeta = RL_ARCHITECTURES[config.rlArchitecture];
+
+  const profile: StockTrainingProfileResponse = {
+    code: stockRes.code,
+    name: stockRes.name,
+    market: stockRes.market,
+    sector: stockRes.sector,
+    clusterId: stockRes.clusterId,
+    modelName: stockRes.modelName,
+    clusterLabel: clusterMeta?.label ?? stockRes.modelName,
+    rlArchitecture: config.rlArchitecture,
+    rlArchName: archMeta.shortName,
+    trainDateRange: `${sb.trainStart} ~ ${sb.trainEnd}`,
+    trainSampleDays: trainSamples,
+    passes: config.passes,
+    preVsPost: {
+      pass1: {
+        clusterReward: firstP?.clusterAvgReward ?? 0,
+        gammaReward: firstP?.gammaAvgReward ?? 0,
+        clusterQ: [firstP?.clusterQDef ?? 0, firstP?.clusterQCash ?? 0, firstP?.clusterQLong ?? 0],
+        gammaQ: [firstP?.gammaQDef ?? 0, firstP?.gammaQCash ?? 0, firstP?.gammaQLong ?? 0],
+        clusterActionPct: [
+          firstP?.defensivePct ?? 33.3,
+          firstP?.cashPct ?? 33.4,
+          firstP?.longPct ?? 33.3,
+        ],
+        gammaActionPct: [33.3, 33.4, 33.3],
+      },
+      finalPass: {
+        clusterReward: lastP?.clusterAvgReward ?? 0,
+        gammaReward: lastP?.gammaAvgReward ?? 0,
+        clusterQ: [lastP?.clusterQDef ?? 0, lastP?.clusterQCash ?? 0, lastP?.clusterQLong ?? 0],
+        gammaQ: [lastP?.gammaQDef ?? 0, lastP?.gammaQCash ?? 0, lastP?.gammaQLong ?? 0],
+        clusterActionPct: [
+          lastP?.defensivePct ?? 33.3,
+          lastP?.cashPct ?? 33.4,
+          lastP?.longPct ?? 33.3,
+        ],
+        gammaActionPct: [33.3, 33.4, 33.3],
+      },
+    },
+    featureWeights,
+    passSeries,
+  };
+
+  stockTrainingProfileCache.set(cacheKey, profile);
+  return profile;
 }
 
 // Background Cross-Factor Benchmark Job: 4 RL Architectures x K Clusters under identical clustering

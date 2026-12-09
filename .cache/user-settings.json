@@ -1,0 +1,30 @@
+{
+  "clusteringConfig": {
+    "k": 5,
+    "algorithm": "KMEANS_QUANTILE",
+    "distanceMetric": "MANHATTAN",
+    "standardization": "ZSCORE",
+    "momentumWindowDays": 120,
+    "maxIterations": 30,
+    "featureWeights": {
+      "annualVol": 1,
+      "momentum": 0,
+      "meanRet1d": 1,
+      "maxDrawdown": 1,
+      "downsideVol": 0,
+      "trendR2": 0.5
+    }
+  },
+  "rlHyperparams": {
+    "rlArchitecture": "TD_Q_LEARNING",
+    "trainPct": 60,
+    "testPct": 25,
+    "minTradingDays": 750,
+    "learningRate": 0.008,
+    "gamma": 0.92,
+    "passes": 8,
+    "txCostBps": 14
+  },
+  "updatedAt": "2026-12-08T16:15:29.784Z",
+  "source": "user"
+}

@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import {
@@ -23,6 +24,7 @@ import {
   getCrossFactorJobStatus,
   getLatestCrossFactorMatrix,
   getLatestExperimentResult,
+  getStockTrainingProfile,
   invalidateCrossFactorMatrixCache,
   runClusteringDiagnosticsOnly,
   runRealClusterVsGammaExperiment,
@@ -41,8 +43,17 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+function resolveServerPort(): number {
+  const portFlagIdx = process.argv.indexOf('--port');
+  if (portFlagIdx !== -1 && process.argv[portFlagIdx + 1]) {
+    const parsed = Number(process.argv[portFlagIdx + 1]);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return Number(process.env.PORT) || 3000;
+}
+
 const app = express();
-const PORT = Number(process.env.PORT) || 3000;
+const PORT = resolveServerPort();
 
 app.use(express.json({ limit: '512kb' }));
 
@@ -310,6 +321,22 @@ app.get('/api/rl/trace/:code', async (req, res) => {
   }
 });
 
+// Per-enterprise RL training pass curve + pre/post Q-values & 8-feature weight contrast
+app.get('/api/rl/stock-training/:code', async (req, res) => {
+  const rawCode = String(req.params.code ?? '').trim().toUpperCase();
+  if (!/^[0-9A-Z]{4,6}$/.test(rawCode)) {
+    res.status(400).json({ error: '無效的台股證券代號格式' });
+    return;
+  }
+  try {
+    const profile = await getStockTrainingProfile(rawCode);
+    res.json(profile);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : '無法載入個股強化學習訓練歷程';
+    res.status(404).json({ error: message });
+  }
+});
+
 // Start & poll 4 RL Architectures x K Clusters cross-factor benchmark job
 app.post('/api/rl/cross-matrix/start', async (req, res) => {
   try {
@@ -326,12 +353,19 @@ app.get('/api/rl/cross-matrix/status', (_req, res) => {
 });
 
 async function startServer() {
+  const httpServer = http.createServer(app);
+  let viteServer: { close: () => Promise<void> } | null = null;
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+      },
       appType: 'spa',
     });
+    viteServer = vite;
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
@@ -341,7 +375,35 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  let shuttingDown = false;
+  const shutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    try {
+      pauseFullMarketSync();
+      if (viteServer) {
+        await viteServer.close();
+      }
+      await new Promise<void>((resolve) => {
+        httpServer.close(() => resolve());
+      });
+    } finally {
+      process.exit(0);
+    }
+  };
+
+  process.on('SIGINT', () => void shutdown());
+  process.on('SIGTERM', () => void shutdown());
+
+  httpServer.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(`Port ${PORT} is already in use; exiting cleanly.`);
+      process.exit(1);
+    }
+    throw err;
+  });
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`TW-ClusterRL Research Terminal listening on http://0.0.0.0:${PORT}`);
     // Automatically resume fetching full TWSE/TPEx 5-year history in background (skipping cached tickers)
     void (async () => {
